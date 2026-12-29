@@ -17,6 +17,7 @@ node_modules/
 
 keystore.properties
 .aconnector/
+dist/
 gen/android/.gradle/
 gen/android/local.properties
 gen/android/**/jniLibs/

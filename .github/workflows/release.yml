@@ -9,89 +9,15 @@ permissions:
   contents: write
 
 jobs:
-  windows:
-    name: Windows (установщик NSIS + помощник)
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: swatinem/rust-cache@v2
-      - name: Install tauri-cli
-        run: cargo install tauri-cli --version ^2 --locked
-      # ACONN_ELEVATE не задан -> сборка с манифестом requireAdministrator
-      - name: Build aConnector (NSIS, requireAdministrator)
-        run: cargo tauri build
-        working-directory: app/src-tauri
-      - name: Build aConnectorHelper
-        run: cargo build --release -p aconnector-helper
-      - name: Collect artifacts
-        shell: pwsh
-        run: |
-          Copy-Item target\release\bundle\nsis\aConnector_*_x64-setup.exe aConnectorSetup.exe
-          Copy-Item target\release\aConnectorHelper.exe aConnectorHelper.exe
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: |
-            aConnectorSetup.exe
-            aConnectorHelper.exe
-
-  android:
-    name: Android (release APK)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: app/src-tauri
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '17'
-      - name: Setup Android SDK and NDK
-        run: |
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.0.12077973"
-
-          ndk: '27.0.12077973'
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
-      - uses: swatinem/rust-cache@v2
-      - name: Install tauri-cli
-        run: cargo install tauri-cli --version ^2 --locked
-      - name: Setup release keystore (из секретов репозитория)
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        working-directory: .
-        run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            mkdir -p "$HOME/.aconnector"
-            echo "$KEYSTORE_B64" | base64 -d > "$HOME/.aconnector/release.jks"
-            printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
-              "$HOME/.aconnector/release.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" \
-              > "$HOME/.aconnector/keystore.properties"
-            echo "release keystore configured"
-          else
-            echo "keystore secrets not set — APK будет подписан debug-ключом (unsigned release)"
-          fi
-      - name: Build release APK
-        env:
-          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
-        run: cargo tauri android build --apk
-      - name: Collect APK
-        run: cp gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$GITHUB_WORKSPACE/aConnector.apk"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: android
-          path: aConnector.apk
+  build:
+    uses: ./.github/workflows/build.yml
+    with:
+      release: true
+    secrets: inherit
 
   publish:
     name: GitHub Release
-    needs: [windows, android]
+    needs: [build]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

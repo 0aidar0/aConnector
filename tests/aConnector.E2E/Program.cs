@@ -15,7 +15,9 @@ namespace aConnector.E2E
         static IBrowser browser;
         static string outDir;
         static string webDir;
-        static readonly List<(string name, bool ok, long ms, string err)> results = new List<(string, bool, long, string)>();
+        static double timeoutScale = 1;
+        static int T(int ms) => (int)(ms * timeoutScale);
+        static readonly List<(string name, bool ok, bool flaky, long ms, string err)> results = new List<(string, bool, bool, long, string)>();
         static readonly List<string> consoleErrors = new List<string>();
         static readonly List<string> pageErrors = new List<string>();
         static readonly List<string[]> speedRows = new List<string[]>();
@@ -33,11 +35,16 @@ namespace aConnector.E2E
             webDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "web"));
             outDir = Path.GetFullPath(Path.Combine(webDir, "..", "tests", "out"));
             Directory.CreateDirectory(outDir);
+            if (double.TryParse(Environment.GetEnvironmentVariable("E2E_TIMEOUT_SCALE"),
+                    System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture,
+                    out var ts) && ts > 0) timeoutScale = ts;
             string filter = null, exclude = null;
+            int retries = 0;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--filter" && i + 1 < args.Length) filter = args[i + 1];
                 if (args[i] == "--exclude" && i + 1 < args.Length) exclude = args[i + 1];
+                if (args[i] == "--retries" && i + 1 < args.Length) int.TryParse(args[i + 1], out retries);
             }
 
             // убиваем залёвшие узлы от прошлых прогонов — они занимают порты
@@ -69,16 +76,46 @@ namespace aConnector.E2E
                         .Any(x => name.Contains(x, StringComparison.OrdinalIgnoreCase))) continue;
                 var sw = System.Diagnostics.Stopwatch.StartNew();
                 Console.WriteLine("[run] " + name + "…");
-                string err = null;
-                try { consoleErrors.Clear(); pageErrors.Clear(); await fn(); }
-                catch (Exception e) { err = e.Message + "\n" + (e.StackTrace ?? "").Split('\n').FirstOrDefault(); }
-                if (err == null && pageErrors.Count > 0)
-                    err = "pageerror:\n" + string.Join("\n", pageErrors.Distinct().Take(5));
+                string err = null, firstErr = null;
+                bool flaky = false;
+                for (int attempt = 0; attempt <= retries; attempt++)
+                {
+                    if (attempt > 0)
+                    {
+                        Console.WriteLine("[retry] " + name + " попытка " + (attempt + 1) + "/" + (retries + 1) +
+                            " (чистые контексты)");
+                        await CleanupScenario();
+                        await Task.Delay(1000);
+                        consoleErrors.Clear(); pageErrors.Clear();
+                    }
+                    err = null;
+                    consoleErrors.Clear(); pageErrors.Clear();
+                    try
+                    {
+                        if (Environment.GetEnvironmentVariable("E2E_INJECT_FAIL") == name && attempt == 0)
+                            throw new Exception("injected failure (E2E_INJECT_FAIL)");
+                        await fn();
+                    }
+                    catch (Exception e) { err = e.ToString(); }
+                    if (err == null && pageErrors.Count > 0)
+                        err = "pageerror:\n" + string.Join("\n", pageErrors.Distinct().Take(5));
+                    if (err == null) { if (attempt > 0) flaky = true; break; }
+                    if (firstErr == null) firstErr = err;
+                    Console.WriteLine("[fail] " + name + " попытка " + (attempt + 1) + ": " + err.Split('\n').First());
+                }
                 sw.Stop();
-                results.Add((name, err == null, sw.ElapsedMilliseconds, err));
-                Console.WriteLine((err == null ? "PASS " : "FAIL ") + name + " (" + sw.ElapsedMilliseconds + " ms)" +
-                    (err != null ? "\n  " + err : ""));
+                results.Add((name, err == null, flaky, sw.ElapsedMilliseconds, flaky ? firstErr : err));
+                if (err == null)
+                    Console.WriteLine((flaky ? "FLAKY " : "PASS ") + name + " (" + sw.ElapsedMilliseconds + " ms)" +
+                        (flaky ? " — прошёл с повтора" : ""));
+                else
+                {
+                    Console.WriteLine("FAIL " + name + " (" + sw.ElapsedMilliseconds + " ms)\n" + err);
+                    lock (consoleErrors)
+                        foreach (var l in consoleErrors.TakeLast(50)) Console.WriteLine("  [console] " + l);
+                }
                 if (err != null) WriteReport();
+                await CleanupScenario();
             }
             WriteReport();
             await browser.CloseAsync();
@@ -166,7 +203,17 @@ namespace aConnector.E2E
 
         static async Task Wait(IPage p, string js, int ms = 20000, object arg = null)
         {
-            await p.WaitForFunctionAsync(js, arg, new PageWaitForFunctionOptions { Timeout = ms, PollingInterval = 100 });
+            await p.WaitForFunctionAsync(js, arg, new PageWaitForFunctionOptions { Timeout = T(ms), PollingInterval = 100 });
+        }
+
+        // убиваем осиротевшие testnode-процессы и закрываем контексты между сценариями/повторами
+        static async Task CleanupScenario()
+        {
+            foreach (var q in System.Diagnostics.Process.GetProcessesByName("aconn-testnode"))
+                try { q.Kill(); } catch { }
+            if (browser != null)
+                foreach (var c in browser.Contexts.ToList())
+                    try { await c.CloseAsync(); } catch { }
         }
 
         static async Task EnterFriends(Pc pc)
@@ -217,7 +264,7 @@ namespace aConnector.E2E
             await A.Page.ClickAsync("#btn-f-add");
             try
             {
-                await B.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = 10000 });
+                await B.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(10000) });
             }
             catch
             {
@@ -508,7 +555,7 @@ namespace aConnector.E2E
 
             // отказ на шаге 1
             await Eval(A.Page, "() => __p2pDebug.requestControl(([...__p2pDebug.state.sessions.values()].find(s=>s.connected)||[...__p2pDebug.state.sessions.values()][0]))");
-            await B.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = 15000 });
+            await B.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(15000) });
             Assert(await B.Page.EvaluateAsync<bool>("() => document.querySelector('.modal .yes').disabled"),
                 "кнопка согласия заблокирована");
             await B.Page.ClickAsync(".modal .no");
@@ -579,7 +626,7 @@ namespace aConnector.E2E
             await FillNick(A);
             await A.Page.FillAsync("#room-pass-start", "pw1");
             await A.Page.ClickAsync("#btn-be-admin");
-            await A.Page.WaitForFunctionAsync("() => __p2pDebug.state.roomCode", null, new() { Timeout = 15000 });
+            await A.Page.WaitForFunctionAsync("() => __p2pDebug.state.roomCode", null, new() { Timeout = T(15000) });
             var code = (await Eval(A.Page, "() => __p2pDebug.state.roomCode")).Trim('"');
 
             var users = new List<Pc>();
@@ -624,7 +671,7 @@ namespace aConnector.E2E
             // экран: видео пользователя видно
             var v = users[3];
             await A.Page.EvaluateAsync("() => { const s=[...__p2pDebug.state.sessions.values()].find(x=>x.nick==='User3'); __p2pDebug.requestView(s); }");
-            await v.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = 30000 });
+            await v.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(30000) });
             await v.Page.ClickAsync(".modal .yes");
             await Wait(A.Page, "() => document.querySelectorAll('#screens-grid .screen-cell').length >= 1", 20000);
             await Wait(A.Page, "() => { const v=document.querySelector('#screens-grid video'); return v && v.videoWidth>0; }", 20000);
@@ -1067,7 +1114,7 @@ namespace aConnector.E2E
             await PC.Page.CheckAsync("#allow-control");
             await Task.Delay(500);
             await Eval(PH.Page, "() => __p2pDebug.requestControl(([...__p2pDebug.state.sessions.values()].find(s=>s.connected)||[...__p2pDebug.state.sessions.values()][0]))");
-            await PC.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = 15000 });
+            await PC.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(15000) });
             await Task.Delay(5600); await PC.Page.ClickAsync(".modal .yes");
             await PC.Page.WaitForSelectorAsync(".modal .trust"); await PC.Page.CheckAsync(".modal .trust");
             await Task.Delay(5600); await PC.Page.ClickAsync(".modal .yes");
@@ -1393,7 +1440,7 @@ namespace aConnector.E2E
             await EnterFriends(A); await EnterFriends(B);
             var idB = await MyId(B);
             await A.Page.EvaluateAsync("id => __p2pDebug.addFriendById(id)", idB);
-            await B.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = 15000 });
+            await B.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(15000) });
             await B.Page.ClickAsync(".modal .yes");
             await WaitConn(A);
             await WaitConn(B);
@@ -1428,7 +1475,7 @@ namespace aConnector.E2E
             await GotoRoom(adm, "&mode=admin");
             await FillNick(adm);
             await adm.Page.ClickAsync("#btn-be-admin");
-            await adm.Page.WaitForFunctionAsync("() => __p2pDebug.state.roomCode", null, new() { Timeout = 15000 });
+            await adm.Page.WaitForFunctionAsync("() => __p2pDebug.state.roomCode", null, new() { Timeout = T(15000) });
             var code = (await Eval(adm.Page, "() => __p2pDebug.state.roomCode")).Trim('"');
             var longNames = new[] {
                 "Очень-длинное-имя-пользователя-номер-один", "Очень-длинное-имя-пользователя-номер-два",
@@ -1468,7 +1515,7 @@ namespace aConnector.E2E
                 "document.getElementById('scope-folder-name').textContent=root;" +
                 "document.getElementById('scope-write').checked=true; }", u0.Native.Root);
             await u0.Page.ClickAsync("#btn-allow-files");
-            await u0.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = 15000 });
+            await u0.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(15000) });
             await u0.Page.ClickAsync(".modal .yes");
             await Task.Delay(1500);
             await adm.Page.EvaluateAsync("() => document.querySelector('[data-tab=a-files]').click()");
@@ -1491,7 +1538,7 @@ namespace aConnector.E2E
             {
                 try
                 {
-                    await u.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = 20000 });
+                    await u.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(20000) });
                     await u.Page.ClickAsync(".modal .yes");
                 }
                 catch { }
@@ -1507,16 +1554,16 @@ namespace aConnector.E2E
                 "c.checked=true; c.dispatchEvent(new Event('change')); }");
             await Task.Delay(1000);
             await adm.Page.EvaluateAsync("() => { const s=[...__p2pDebug.state.sessions.values()].find(x => x.caps.control); if (s) __p2pDebug.requestControl(s); }");
-            await ctl.Page.WaitForSelectorAsync(".modal h2", new() { Timeout = 20000 });
+            await ctl.Page.WaitForSelectorAsync(".modal h2", new() { Timeout = T(20000) });
             await View(ctl.Page, "consent-1");
-            await ctl.Page.WaitForSelectorAsync(".modal .yes:not([disabled])", new() { Timeout = 15000 });
+            await ctl.Page.WaitForSelectorAsync(".modal .yes:not([disabled])", new() { Timeout = T(15000) });
             await ctl.Page.ClickAsync(".modal .yes");
-            await ctl.Page.WaitForSelectorAsync(".modal .trust", new() { Timeout = 10000 });
+            await ctl.Page.WaitForSelectorAsync(".modal .trust", new() { Timeout = T(10000) });
             await View(ctl.Page, "consent-2");
             await ctl.Page.ClickAsync(".modal .trust");
-            await ctl.Page.WaitForSelectorAsync(".modal .yes:not([disabled])", new() { Timeout = 15000 });
+            await ctl.Page.WaitForSelectorAsync(".modal .yes:not([disabled])", new() { Timeout = T(15000) });
             await ctl.Page.ClickAsync(".modal .yes");
-            await ctl.Page.WaitForSelectorAsync(".modal .word", new() { Timeout = 10000 });
+            await ctl.Page.WaitForSelectorAsync(".modal .word", new() { Timeout = T(10000) });
             await View(ctl.Page, "consent-3");
             await ctl.Page.ClickAsync(".modal .no"); // отказ на последнем шаге согласия
 
@@ -1583,11 +1630,13 @@ namespace aConnector.E2E
         {
             var sb = new StringBuilder();
             sb.Append("<html><head><meta charset='utf-8'><title>aConnector E2E</title>" +
-                "<style>body{font-family:sans-serif} .pass{color:green} .fail{color:red} td,th{padding:.3em .8em;border:1px solid #ccc}</style></head><body>");
+                "<style>body{font-family:sans-serif} .pass{color:green} .fail{color:red} .flaky{color:#b8860b} td,th{padding:.3em .8em;border:1px solid #ccc}</style></head><body>");
             sb.Append("<h1>aConnector E2E — " + DateTime.Now.ToString("yyyy-MM-dd HH:mm") + "</h1>");
             sb.Append("<table><tr><th>Сценарий</th><th>Результат</th><th>Время, мс</th><th>Ошибка</th></tr>");
             foreach (var r in results)
-                sb.Append($"<tr class='{(r.ok ? "pass" : "fail")}'><td>{r.name}</td><td>{(r.ok ? "PASS" : "FAIL")}</td><td>{r.ms}</td><td><pre>{System.Net.WebUtility.HtmlEncode(r.err ?? "")}</pre></td></tr>");
+                sb.Append($"<tr class='{(r.ok ? (r.flaky ? "flaky" : "pass") : "fail")}'><td>{r.name}</td>" +
+                    $"<td>{(r.ok ? (r.flaky ? "FLAKY" : "PASS") : "FAIL")}</td><td>{r.ms}</td>" +
+                    $"<td><pre>{System.Net.WebUtility.HtmlEncode(r.err ?? "")}</pre></td></tr>");
             sb.Append("</table>");
             if (speedRows.Count > 0)
             {
@@ -1612,6 +1661,23 @@ namespace aConnector.E2E
             }
             sb.Append("</body></html>");
             File.WriteAllText(Path.Combine(outDir, "report.html"), sb.ToString());
+
+            // markdown-сводка: tests/out/summary.md + GitHub step summary
+            var md = new StringBuilder();
+            md.Append("## aConnector E2E\n\n| Сценарий | Результат | Время, мс |\n|---|---|---|\n");
+            foreach (var r in results)
+                md.Append("| " + r.name + " | " + (r.ok ? (r.flaky ? "FLAKY 🟡" : "PASS ✅") : "FAIL ❌") + " | " + r.ms + " |\n");
+            if (speedRows.Count > 0)
+            {
+                md.Append("\n### Скорость\n\n| Тест | Полосы | Распределение (tx) | Скорость | Хэш |\n|---|---|---|---|---|\n");
+                foreach (var r in speedRows)
+                    md.Append("| " + string.Join(" | ", r.Select(x => x.Replace("|", "\\|"))) + " |\n");
+            }
+            var mdPath = Path.Combine(outDir, "summary.md");
+            File.WriteAllText(mdPath, md.ToString());
+            var stepSum = Environment.GetEnvironmentVariable("GITHUB_STEP_SUMMARY");
+            if (!string.IsNullOrEmpty(stepSum))
+                try { File.AppendAllText(stepSum, md.ToString()); } catch { }
         }
     }
 }
