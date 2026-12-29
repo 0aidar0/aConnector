@@ -22,7 +22,7 @@ if not defined CUR (echo ОШИБКА: не удалось прочитать в
 echo Текущая версия: %CUR%
 
 if not defined VER (
-    for /f "tokens=1-3 delims=." %%a in ("%CUR%") do set /a NP=%%c+1 >nul & set "SUGG=%%a.%%b.!NP!"
+    for /f "usebackq delims=" %%s in (`powershell -NoProfile -Command "$v=[version]'%CUR%'; $t=@(git tag --list 'v*') + @(git ls-remote --tags origin 2>$null | %% { ($_ -split 'refs/tags/')[1] }) | %% { ($_ -replace '^v','' -replace '\^\{\}$','') } | ? { $_ -match '^\d+\.\d+\.\d+$' } | %% { [version]$_ }; $m=@($t + $v | sort)[-1]; '{0}.{1}.{2}' -f $m.Major,$m.Minor,($m.Build+1)"`) do set "SUGG=%%s"
     if defined ACONN_NONINTERACTIVE (set "VER=!SUGG!") else (set /p "VER=Новая версия [!SUGG!]: ")
     if not defined VER set "VER=!SUGG!"
 )
