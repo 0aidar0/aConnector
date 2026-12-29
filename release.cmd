@@ -25,7 +25,6 @@ if not defined VER (
     for /f "tokens=1-3 delims=." %%a in ("%CUR%") do set /a NP=%%c+1 >nul & set "SUGG=%%a.%%b.!NP!"
     if defined ACONN_NONINTERACTIVE (set "VER=!SUGG!") else (set /p "VER=Новая версия [!SUGG!]: ")
     if not defined VER set "VER=!SUGG!"
-    if "%VER%"=="" set "VER=!SUGG!"
 )
 
 echo(%VER%| findstr /r "^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul || (echo ОШИБКА: версия должна быть в формате X.Y.Z & goto :fail)
