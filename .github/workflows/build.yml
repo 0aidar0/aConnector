@@ -97,9 +97,9 @@ jobs:
           if [ -n "$KEYSTORE_B64" ]; then
             mkdir -p "$HOME/.aconnector"
             printf '%s' "$KEYSTORE_B64" | tr -d '\r\n\t ' | base64 -d > "$HOME/.aconnector/release.jks" \
-              || { echo "::error::ANDROID_KEYSTORE_BASE64 is not valid base64"; exit 1; }
+              || { echo "::warning::ANDROID_KEYSTORE_BASE64 is not valid base64 - APK will be signed with a debug key. Re-create the secret with android-secrets.cmd"; rm -rf "$HOME/.aconnector"; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0; }
             keytool -list -keystore "$HOME/.aconnector/release.jks" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null \
-              || { echo "::error::keystore check failed: wrong ANDROID_KEYSTORE_PASSWORD or ANDROID_KEY_ALIAS"; exit 1; }
+              || { echo "::warning::keystore check failed (wrong ANDROID_KEYSTORE_PASSWORD or ANDROID_KEY_ALIAS) - APK will be signed with a debug key"; rm -rf "$HOME/.aconnector"; echo "signed=false" >> "$GITHUB_OUTPUT"; exit 0; }
             printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
               "$HOME/.aconnector/release.jks" "$STORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" \
               > "$HOME/.aconnector/keystore.properties"
@@ -114,7 +114,6 @@ jobs:
       - name: Collect APK
         run: cp gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$GITHUB_WORKSPACE/aConnector.apk"
       - name: Verify APK signature
-        if: steps.ks.outputs.signed == 'true'
         working-directory: .
         run: "$ANDROID_HOME/build-tools/34.0.0/apksigner verify --print-certs aConnector.apk"
       - name: APK badging
