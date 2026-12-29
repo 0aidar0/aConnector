@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.x'
+
+      # ACONN_ELEVATE=0 — тестовый exe собирается с asInvoker-манифестом
+      # (с requireAdministrator cargo test падает с os error 740)
+      - name: cargo test --workspace
+        run: cargo test --workspace
+        env:
+          ACONN_ELEVATE: '0'
+
+      - name: Build testnode
+        run: cargo build --release -p aconn-testnode
+
+      # Полный прогон E2E (headless Chromium). Сценарии layout и speed
+      # исключены — слишком долго для CI (~8 и ~3 мин).
+      - name: E2E suite (кроме layout и speed)
+        run: dotnet run --project tests/aConnector.E2E -c Release -- --exclude "layout,speed"
+
+      - name: Upload E2E report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-report
+          path: tests/out/report.html
+          if-no-files-found: ignore

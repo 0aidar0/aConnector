@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["rust/core", "rust/testnode", "app/src-tauri", "app/helper"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+lto = "thin"

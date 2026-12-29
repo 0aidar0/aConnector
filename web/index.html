@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>aConnector</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-page="home">
+
+<!-- SVG-спрайт -->
+<svg class="sprite" aria-hidden="true"><defs>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" fill="currentColor"/><g stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M19.8 4.2l-2.1 2.1M6.3 17.7l-2.1 2.1"/></g></symbol>
+<symbol id="i-gear" viewBox="0 0 24 24"><path fill="currentColor" d="M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5zm9.2 3.5-.1 1.2 2 1.6-2 3.4-2.4-1a8.8 8.8 0 0 1-2 1.2l-.4 2.6h-4l-.4-2.6a8.8 8.8 0 0 1-2-1.2l-2.4 1-2-3.4 2-1.6a9 9 0 0 1 0-2.4l-2-1.6 2-3.4 2.4 1a8.8 8.8 0 0 1 2-1.2l.4-2.6h4l.4 2.6a8.8 8.8 0 0 1 2 1.2l2.4-1 2 3.4-2 1.6z"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><path fill="currentColor" d="M8 11a3.5 3.5 0 1 0-3.5-3.5A3.5 3.5 0 0 0 8 11zm8 0a3.5 3.5 0 1 0-3.5-3.5A3.5 3.5 0 0 0 16 11zM8 13c-2.9 0-6 1.5-6 4v2h12v-2c0-2.5-3.1-4-6-4zm8 0a6 6 0 0 0-1.6.2 5.7 5.7 0 0 1 1.6 3.8v2h6v-2c0-2.5-3.1-4-6-4z"/></symbol>
+<symbol id="i-door" viewBox="0 0 24 24"><path fill="currentColor" d="M4 3h11a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4zm7.5 9.5a1.2 1.2 0 1 0-1.2-1.2 1.2 1.2 0 0 0 1.2 1.2zM18 11l4 3-4 3v-2h-4v-2h4z"/></symbol>
+<symbol id="i-key" viewBox="0 0 24 24"><path fill="currentColor" d="M14.5 3A6.5 6.5 0 0 0 8 9.5a6 6 0 0 0 .7 2.9L2 19v3h3l1-1v-2h2v-2h2l1.5-1.5A6.5 6.5 0 1 0 14.5 3zm0 4A2.5 2.5 0 1 1 12 9.5 2.5 2.5 0 0 1 14.5 7z"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><path fill="currentColor" d="M7 3h10a2 2 0 0 1 2 2v10h-2V5H7zM5 7h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm0 2v10h10V9z"/></symbol>
+<symbol id="i-paperclip" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
+<symbol id="i-chev" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></symbol>
+</defs></svg>
+
+<canvas id="particles"></canvas>
+
+<div id="host-banner" class="hidden">
+  ВАШИМ КОМПЬЮТЕРОМ УПРАВЛЯЕТ <b id="host-banner-nick"></b> — Ctrl+Alt+End или
+  <button id="btn-host-stop" class="danger">ОСТАНОВИТЬ</button>
+</div>
+
+<!-- главный экран -->
+<section id="start-screen" class="center-screen">
+  <div class="home">
+    <header class="home-head card glass">
+      <div class="brand-row">
+        <svg class="logo-sun"><use href="#i-sun"/></svg>
+        <span class="brand-name">aConnector</span>
+      </div>
+      <div class="id-row">
+        <span class="conn-dot" id="conn-dot" title="статус"></span>
+        <span class="pill id-pill">Ваш ID: <b id="my-id-start">…</b></span>
+        <button id="btn-copy-id" class="icon-btn" title="Скопировать ID"><svg><use href="#i-copy"/></svg></button>
+      </div>
+      <button id="btn-h-settings" class="icon-btn" title="Настройки"><svg><use href="#i-gear"/></svg></button>
+      <div class="nick-row"><label for="nick">Ваш ник</label>
+        <input id="nick" placeholder="Ваш ник" maxlength="24" autocomplete="off" class="nick-inp"></div>
+    </header>
+
+    <div class="tiles">
+      <button class="tile" id="btn-friends">
+        <svg class="tile-ic"><use href="#i-users"/></svg>
+        <span class="tile-t">Друзья</span>
+        <span class="tile-d">Чат, файлы, экран, управление</span>
+        <svg class="tile-arr"><use href="#i-chev"/></svg>
+      </button>
+      <button class="tile" id="btn-be-admin">
+        <svg class="tile-ic"><use href="#i-key"/></svg>
+        <span class="tile-t">Создать комнату</span>
+        <span class="tile-d">Откроется в отдельном окне</span>
+        <svg class="tile-arr"><use href="#i-chev"/></svg>
+      </button>
+      <div class="tile tile-join">
+        <svg class="tile-ic"><use href="#i-door"/></svg>
+        <span class="tile-t">Войти в комнату</span>
+        <input id="join-code" placeholder="Код комнаты" maxlength="6"
+               autocomplete="off" autocapitalize="characters" inputmode="text">
+        <button class="tile-go" id="btn-be-user">Открыть окно комнаты</button>
+      </div>
+    </div>
+
+    <div id="lite-banner" class="hidden">
+      Урезанная версия (браузер): чат, файлы, просмотр экрана, разовый буфер.
+      Для полной — <a id="lite-prog" href="#" target="_blank" rel="noopener">скачать программу</a> или
+      <a id="lite-helper" href="#" target="_blank" rel="noopener">скачать помощника</a> (работает вместе с сайтом).
+      На Android — <a id="lite-apk" href="#" target="_blank" rel="noopener">скачать APK</a>.
+      <button id="btn-helper-retry">Подключить помощника</button>
+    </div>
+    <p class="badges-row">
+      <span id="native-badge" class="pill hidden">режим программы</span>
+      <span id="helper-badge" class="pill hidden">помощник подключён</span>
+    </p>
+  </div>
+</section>
+
+<!-- экран друзей -->
+<section id="pane-friends" class="hidden">
+  <header class="top glass">
+    <svg class="logo-sun sm"><use href="#i-sun"/></svg>
+    <span class="brand">aConnector — друзья</span>
+    <span class="pill">Ваш ID: <b id="f-myid">—</b></span>
+    <span class="spacer"></span>
+    <button id="btn-f-settings" class="icon-btn" title="Настройки"><svg><use href="#i-gear"/></svg></button>
+    <button id="btn-leave-friends">Выйти</button>
+  </header>
+  <nav class="tabs">
+    <button class="tab active" data-tab="f-friends">Друзья</button>
+    <button class="tab" data-tab="f-chat">Чат</button>
+    <button class="tab" data-tab="f-files">Файлы</button>
+    <button class="tab" data-tab="f-screens">Экраны</button>
+    <button class="tab" data-tab="f-share">Мой доступ</button>
+    <button class="tab" data-tab="f-log">Журнал</button>
+  </nav>
+  <main>
+    <section id="tab-f-friends" class="page active">
+      <div class="card">
+        <h3>Добавить друга</h3>
+        <div class="row">
+          <input id="f-add-id" placeholder="ID друга: 123 456 789" inputmode="numeric" maxlength="11" autocomplete="off">
+          <button id="btn-f-add">Добавить</button>
+        </div>
+      </div>
+      <div id="friends-list" class="cards"></div>
+      <div class="card"><h3>Полученные файлы</h3><ul id="received-files-f"></ul></div>
+    </section>
+    <section id="tab-f-chat" class="page"><div id="chat-host-f"></div></section>
+    <section id="tab-f-files" class="page"><div id="fm-host-f"></div></section>
+    <section id="tab-f-screens" class="page"><div id="screens-host-f"></div></section>
+    <section id="tab-f-share" class="page"><div id="share-host-f"></div></section>
+    <section id="tab-f-log" class="page">
+      <div class="card"><ul id="log-f"></ul><button id="btn-clear-log-f">Очистить</button></div>
+    </section>
+  </main>
+</section>
+
+<!-- файловый менеджер (переносится в активную вкладку) -->
+<div id="fm-panels" class="fm-grid hidden"></div>
+
+<!-- сетка экранов (переносится в активную вкладку) -->
+<div id="screens-pane" class="hidden">
+  <div id="screens-grid" class="screens-grid empty"></div>
+</div>
+
+<!-- просмотр экрана (общий) -->
+<div id="viewer-wrap" class="hidden">
+  <div class="row">
+    <b id="viewer-nick"></b>
+    <button id="btn-fullscreen">Полный экран</button>
+    <button id="btn-kbd">Клавиатура</button>
+    <button id="btn-touch-mode">Режим: касание</button>
+    <button id="btn-close-viewer">Свернуть</button>
+    <button id="btn-stop-control" class="danger hidden">Остановить управление</button>
+  </div>
+  <div id="special-keys" class="hidden row">
+    <button data-k="Escape">Esc</button><button data-k="Tab">Tab</button>
+    <button data-k="ControlLeft">Ctrl</button><button data-k="AltLeft">Alt</button>
+    <button data-k="MetaLeft">Win</button><button data-k="Delete">Del</button>
+    <button data-k="ArrowLeft">←</button><button data-k="ArrowUp">↑</button>
+    <button data-k="ArrowDown">↓</button><button data-k="ArrowRight">→</button>
+  </div>
+  <input id="kbd-proxy" class="hidden" autocomplete="off" autocapitalize="none">
+  <video id="remote-video" autoplay playsinline></video>
+</div>
+
+<!-- чат (общий виджет, переносится в активную панель) -->
+<div id="chat-pane" class="hidden">
+  <div class="chat-wrap">
+    <div id="chat-convs" class="convs"></div>
+    <div class="chat-main">
+      <div class="chat-head"><b id="chat-with">—</b><span id="chat-typing" class="hint"></span></div>
+      <div id="chat-msgs" class="msgs"></div>
+      <div class="chat-input-row">
+        <input type="file" id="chat-file-inp" class="hidden">
+        <button id="chat-file-btn" title="Вложение"><svg class="b-ic"><use href="#i-paperclip"/></svg></button>
+        <input id="chat-input" placeholder="Сообщение…" autocomplete="off">
+        <button id="chat-send">➤</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- панель общего доступа (переносится в u-main / f-share) -->
+<div id="share-ui" class="hidden">
+  <div class="card">
+    <h2>Общий доступ к файлам</h2>
+    <p id="share-desc" class="hint">Доступ к файлам не настроен — собеседник не видит ваши файлы.</p>
+    <div id="scope-picker">
+      <div class="row" id="scope-native">
+        <select id="scope-mode">
+          <option value="all">Весь ПК (все диски)</option>
+          <option value="drive">Один диск</option>
+          <option value="folder">Одна папка</option>
+        </select>
+        <select id="scope-drive" class="hidden"></select>
+        <button id="btn-scope-folder" class="hidden">Выбрать папку…</button>
+        <span id="scope-folder-name" class="hint"></span>
+        <label><input type="checkbox" id="scope-write"> разрешить запись</label>
+      </div>
+      <div class="row hidden" id="scope-lite">
+        <p class="hint">В урезанной версии общий доступ к папкам недоступен — установите программу или помощника.</p>
+        <input type="file" id="lite-files" multiple class="hidden">
+        <button id="btn-lite-send">Отправить файлы собеседнику</button>
+      </div>
+      <button id="btn-allow-files" class="hidden">Разрешить доступ к файлам</button>
+      <button id="btn-revoke-files" class="hidden">Закрыть доступ к файлам</button>
+      <div class="row hidden" id="android-storage-row">
+        <button id="btn-android-storage">Разрешить доступ ко всем файлам</button>
+        <span id="android-storage-st" class="hint"></span>
+      </div>
+    </div>
+    <h3>Экран и управление</h3>
+    <div class="row">
+      <label id="cap-screen-row"><input type="checkbox" id="allow-screen"> разрешить показ экрана по запросу</label>
+      <label id="cap-control-row"><input type="checkbox" id="allow-control"> разрешить управление по запросу (опасно!)</label>
+    </div>
+    <div class="row">
+      <label id="clip-auto-row"><input type="checkbox" id="clip-enabled"> общий буфер обмена</label>
+      <span id="clip-note" class="hint hidden">общий буфер работает, пока приложение открыто</span>
+    </div>
+    <h3>Журнал активности</h3>
+    <ul id="activity-log"></ul>
+  </div>
+</div>
+
+<!-- настройки (выезжающая панель) -->
+<div id="settings-modal" class="modal-back slide-back hidden">
+  <div class="modal slide-over">
+    <h3>Настройки</h3>
+    <label><input type="checkbox" id="set-particles"> Анимация частиц</label><br>
+    <label>Турбо-полосы: <input type="number" id="set-lanes" min="1" max="8" style="width:4em"></label><br>
+    <label id="set-autostart-row"><input type="checkbox" id="set-autostart"> Запускать при входе в Windows (планировщик)</label><br>
+    <h4>TURN-сервер (если прямое соединение не работает)</h4>
+    <input id="turn-url" placeholder="turn:host:3478">
+    <input id="turn-user" placeholder="логин">
+    <input id="turn-pass" type="password" placeholder="пароль">
+    <div class="row"><button id="btn-save-settings">Сохранить</button><button id="btn-close-settings">Закрыть</button></div>
+  </div>
+</div>
+
+<div id="modal-root"></div>
+<div id="toasts"></div>
+<div id="drop-overlay" class="hidden">Отпустите — файлы будут загружены в текущую удалённую папку</div>
+
+<script src="peerjs.min.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>
