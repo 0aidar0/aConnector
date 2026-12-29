@@ -10,6 +10,7 @@
 | `build.cmd` | Локальная сборка в `dist\`: `aConnectorSetup.exe`, `aConnectorHelper.exe`, `aConnector.apk` (если есть Android SDK/NDK/JDK) |
 | `publish.cmd` | `git add -A` → коммит → push в `main` (CI сам прогонит полную проверку) |
 | `release.cmd` | Выпуск релиза: bump версии → коммит → тег `vX.Y.Z` → push (Actions соберёт и опубликует файлы) |
+| `android-secrets.cmd` | По очереди копирует в буфер 4 значения для секретов GitHub `ANDROID_KEYSTORE_*` (подпись APK вашим ключом) и показывает, куда их вставить |
 
 ## Что это
 
