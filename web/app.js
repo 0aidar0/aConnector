@@ -12,6 +12,9 @@ import { initFileman, renderPanels, receivedFiles, downloadBlob } from './filema
 import { startFriendMode, addFriendById, connectFriends, verifyFriend, handleIdCtrl, renderFriends } from './friends.js';
 import { ensureId } from './identity.js';
 import { initChat, openChatFor, renderConvs } from './chat.js';
+import { initPres, requestPres, hostStop, stopRemote, remoteActive, hosting } from './pres.js';
+import { initProfile, refreshAvatarBtns, openDrawer } from './profile.js';
+import { avatarEl, validateAv } from './avatar.js';
 import { tryQuic, onQuicHello, authorizeAll, authorizeSess, closeQuic } from './quic.js';
 
 const PAGE = document.body.dataset.page || 'home';
@@ -142,6 +145,7 @@ function dispatchCtrl(sess, m) {
     case 'hello': {
       sess.nick = m.nick || sess.nick;
       sess.caps = m.caps || {};
+      if (m.av) sess.av = validateAv(m.av);
       if (m.sid) sess.peerSid = m.sid;
       if (m.myId) sess.peerKey = m.myId;
       renderUsers(); renderPanels(); renderClipUsers(); renderConvs(); renderFriends();
@@ -224,11 +228,14 @@ function renderUsers() {
         <button class="b-chat">Чат</button>
         ${canScreen ? '<button class="b-view">Экран</button>' : ''}
         ${canControl ? '<button class="b-ctl">Управление</button>' : ''}
+        <button class="b-pres">Пульт</button>
         ${canFiles ? '<button class="b-files">Файлы</button>' : ''}
         <button class="b-kick danger">Отключить</button>
       </div>`;
+    card.querySelector('h3').prepend(avatarEl(sess.nick, sess.av));
     const q = sel => card.querySelector(sel);
     q('.b-chat').onclick = () => { openChatFor(sess); switchTab('a-chat'); };
+    q('.b-pres').onclick = () => requestPres(sess);
     if (q('.b-view')) q('.b-view').onclick = () => { requestView(sess); switchTab('a-screens'); };
     if (q('.b-ctl')) q('.b-ctl').onclick = () => { requestControl(sess); switchTab('a-screens'); };
     if (q('.b-files')) q('.b-files').onclick = () => { renderPanels(); switchTab('a-files'); };
@@ -439,9 +446,19 @@ async function bootHome() {
     try { await navigator.clipboard.writeText(id); toast('ID скопирован'); } catch { toast('Не удалось скопировать', 'warn'); }
   };
 
-  // настройки
-  if (el('btn-h-settings')) el('btn-h-settings').onclick = openSettings;
-  if (el('btn-f-settings')) el('btn-f-settings').onclick = openSettings;
+  // настройки (открываются из меню профиля)
+  bus.on('open-settings', openSettings);
+  refreshAvatarBtns();
+  // плитка пульта на телефоне: к первому живому соединению
+  if (el('btn-pres-tile')) {
+    el('btn-pres-tile').classList.toggle('hidden', state.device !== 'phone');
+    el('btn-pres-tile').onclick = () => {
+      nickFrom('nick');
+      const s = [...state.sessions.values()].find(x => x.connected);
+      if (s) requestPres(s);
+      else toast('Сначала подключитесь к ПК (комната или друг)', 'warn');
+    };
+  }
   if (el('btn-close-settings')) el('btn-close-settings').onclick = () => el('settings-modal').classList.add('hidden');
   if (el('btn-save-settings')) el('btn-save-settings').onclick = async () => {
     state.settings.particles = el('set-particles').checked;
@@ -691,6 +708,8 @@ initRemote();
 initClip();
 initFileman();
 initChat();
+initPres();
+initProfile();
 updateShareUI();
 startParticles();
 if (PAGE === 'home') bootHome(); else bootRoom();
@@ -698,6 +717,7 @@ if (qs.get('debug') === '1') {
   window.__p2pDebug = { useMemoryProvider, state, bus, callNative, sendFileToPeer,
   initIce, refreshIce, iceConfig, nudgeSessions,
     openChatFor, readRemote, writeRemote, requestView, requestControl, sendMyClip,
-    addFriendById, connectFriends, joinByCode, configureShare, toast, openRoom, receivedFiles };
+    addFriendById, connectFriends, joinByCode, configureShare, toast, openRoom, receivedFiles,
+    requestPres, hostStop, stopRemote, remoteActive, hosting, openDrawer };
   log('DEBUG режим включён.');
 }

@@ -7,6 +7,8 @@ import { ensureId, ensureKeys, myPubKey, signChallenge, verifyChallenge,
          friends, getFriend, addFriend, removeFriend, fmtId } from './identity.js';
 import { confirmModal, inputModal, requestView, requestControl } from './remote.js';
 import { openChatFor } from './chat.js';
+import { requestPres } from './pres.js';
+import { avatarEl } from './avatar.js';
 
 const FRIEND_PREFIX = 'aconn-';
 let api = null;
@@ -232,9 +234,12 @@ export function renderFriends() {
         ${sess && sess.caps.screen ? '<button class="b-view">Экран</button>' : ''}
         ${sess && sess.caps.control ? '<button class="b-ctl">Запросить управление</button>' : ''}
         ${sess && sess.caps.files === 'native' ? '<button class="b-fm">Файлы ПК</button>' : ''}
+        ${sess && sess.connected ? '<button class="b-pres">Пульт</button>' : ''}
         <button class="b-del danger">Удалить</button>
       </div>`;
+    card.querySelector('h3').prepend(avatarEl(sess ? sess.nick : f.nick, sess ? sess.av : null));
     const q = s => card.querySelector(s);
+    if (q('.b-pres')) q('.b-pres').onclick = () => requestPres(sess);
     q('.b-chat').onclick = () => { if (sess) openChatFor(sess); };
     const fu = q('.fu');
     q('.b-file').onclick = () => fu.click();

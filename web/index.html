@@ -18,6 +18,7 @@
 <symbol id="i-copy" viewBox="0 0 24 24"><path fill="currentColor" d="M7 3h10a2 2 0 0 1 2 2v10h-2V5H7zM5 7h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zm0 2v10h10V9z"/></symbol>
 <symbol id="i-paperclip" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m21.4 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/></symbol>
 <symbol id="i-chev" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="currentColor" d="M10 8l6 3.5L10 15z"/><path d="M9 21h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
 </defs></svg>
 
 <canvas id="particles"></canvas>
@@ -25,6 +26,10 @@
 <div id="host-banner" class="hidden">
   ВАШИМ КОМПЬЮТЕРОМ УПРАВЛЯЕТ <b id="host-banner-nick"></b> — Ctrl+Alt+End или
   <button id="btn-host-stop" class="danger">ОСТАНОВИТЬ</button>
+</div>
+<div id="pres-banner" class="hidden">
+  Пульт презентации: <b id="pres-banner-nick"></b> — Ctrl+Alt+End или
+  <button id="btn-pres-stop" class="danger">СТОП</button>
 </div>
 
 <!-- главный экран -->
@@ -41,7 +46,7 @@
         <span class="pill id-pill">Ваш ID: <b id="my-id-start">…</b></span>
         <button id="btn-copy-id" class="icon-btn" title="Скопировать ID"><svg><use href="#i-copy"/></svg></button>
       </div>
-      <button id="btn-h-settings" class="icon-btn" title="Настройки"><svg><use href="#i-gear"/></svg></button>
+      <button id="btn-h-settings" class="icon-btn" title="Профиль"><svg><use href="#i-gear"/></svg></button>
       <div class="nick-row"><label for="nick">Ваш ник</label>
         <input id="nick" placeholder="Ваш ник" maxlength="24" autocomplete="off" class="nick-inp"></div>
     </header>
@@ -57,6 +62,12 @@
         <svg class="tile-ic"><use href="#i-key"/></svg>
         <span class="tile-t">Создать комнату</span>
         <span class="tile-d">Откроется в отдельном окне</span>
+        <svg class="tile-arr"><use href="#i-chev"/></svg>
+      </button>
+      <button class="tile hidden" id="btn-pres-tile">
+        <svg class="tile-ic"><use href="#i-play"/></svg>
+        <span class="tile-t">Пульт презентации</span>
+        <span class="tile-d">Листайте слайды с телефона</span>
         <svg class="tile-arr"><use href="#i-chev"/></svg>
       </button>
       <div class="tile tile-join">
@@ -89,7 +100,7 @@
     <span class="brand">aConnector — друзья</span>
     <span class="pill">Ваш ID: <b id="f-myid">—</b></span>
     <span class="spacer"></span>
-    <button id="btn-f-settings" class="icon-btn" title="Настройки"><svg><use href="#i-gear"/></svg></button>
+    <button id="btn-f-settings" class="icon-btn" title="Профиль"><svg><use href="#i-gear"/></svg></button>
     <button id="btn-leave-friends">Выйти</button>
   </header>
   <nav class="tabs">

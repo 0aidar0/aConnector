@@ -28,6 +28,11 @@ pub trait UiHost: Send + Sync {
     fn clipboard_get(&self) -> Value; // {kind:"text"|"image"|"none", data}
     fn pick_folder(&self) -> Option<String>;
     fn arm_ask(&self) -> bool;
+    /// Consent пульта презентации (отдельный от input.arm):
+    /// «только листание слайдов и указка». По умолчанию — arm_ask.
+    fn pres_ask(&self, _nick: &str) -> bool {
+        self.arm_ask()
+    }
 }
 
 pub struct RpcCore {
@@ -50,6 +55,8 @@ pub struct RpcCore {
     /// Аргументы — имя команды плагина и её аргументы.
     android_system:
         Mutex<Option<Box<dyn Fn(&str, &Value) -> Result<Value, String> + Send + Sync>>>,
+    /// Пульт презентации (stage 2).
+    pub pres: Arc<crate::pres::PresCore>,
 }
 
 pub fn is_fs_op(op: &str) -> bool {
@@ -60,16 +67,18 @@ pub fn is_fs_op(op: &str) -> bool {
 pub fn needs_ui(op: &str) -> bool {
     matches!(
         op,
-        "fs.pickFolder" | "input.arm" | "clip.set" | "clip.get" | "input.monitors" | "input.monitor"
+        "fs.pickFolder" | "input.arm" | "clip.set" | "clip.get" | "input.monitors" | "input.monitor" | "pres.arm"
     )
 }
 
 impl RpcCore {
     pub fn new(ui: Arc<dyn UiHost>, input: Arc<dyn Injector>, _exe_path: String) -> Self {
+        let events = EventBus::default();
         RpcCore {
             fs: Arc::new(FileService::new()),
             quic: Arc::new(crate::quic::QuicCore::new()),
-            events: EventBus::default(),
+            pres: Arc::new(crate::pres::PresCore::new(events.clone())),
+            events,
             ui,
             input,
             helper: std::sync::atomic::AtomicBool::new(false),
@@ -257,6 +266,33 @@ impl RpcCore {
                 let f = g.as_ref().ok_or("system plugin unavailable")?;
                 let r = f("batteryRequest", &json!({}))?;
                 Ok(json!({"ok": true, "result": r}))
+            }
+            // ---------- пульт презентации ----------
+            "pres.arm" => {
+                let nick = args["nick"].as_str().unwrap_or("Удалённый пользователь");
+                let ok = self.ui.pres_ask(nick);
+                if ok {
+                    self.pres.arm(nick);
+                }
+                Ok(json!({"ok": ok}))
+            }
+            "pres.disarm" => {
+                self.pres.disarm("op");
+                Ok(json!({"ok": true}))
+            }
+            "pres.armed" => Ok(json!({"armed": self.pres.armed()})),
+            "pres.key" => {
+                let k = args["k"].as_str().unwrap_or("");
+                self.pres.key(k).map(|_| json!({"ok": true}))
+            }
+            "pres.state" => Ok(self.pres.state()),
+            "pres.pointer" => {
+                self.pres.pointer(args);
+                Ok(json!({"ok": true}))
+            }
+            "pres.monitor" => {
+                self.pres.set_monitor(args["index"].as_i64().unwrap_or(0));
+                Ok(json!({"ok": true}))
             }
             _ => Err(format!("unknown op: {}", op)),
         }

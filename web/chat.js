@@ -1,6 +1,7 @@
 // Чат: текст + файловые вложения, тики доставки, индикатор печати, история в IndexedDB, уведомления.
 import { bus, state, log, el, esc, fmtSize, b64u8, idb, idbPut, idbGet, idbAll } from './common.js';
 import { sendStream, registerReceiver, compressible } from './files.js';
+import { avatarEl } from './avatar.js';
 
 const DB = idb('aconn-chat', 'msgs');       // {peer, mine, text?, file?, name?, size?, ts, mid}
 const unread = new Map();                    // peerKey -> count
@@ -82,6 +83,7 @@ function bumpUnread(sess) {
 
 function notify(sess, text) {
   if (document.hasFocus() && isOpen(sess)) return;
+  if (localStorage.getItem('set-notify') === '0') return;
   try {
     if (Notification.permission === 'granted')
       new Notification(sess.nick, { body: String(text).slice(0, 120), tag: 'aconn-' + sess.id });
@@ -103,7 +105,8 @@ export function renderConvs() {
     const b = document.createElement('button');
     b.className = 'conv';
     const n = unread.get(sess.id) || 0;
-    b.innerHTML = esc(sess.nick) + (n ? ` <span class="badge">${n}</span>` : '');
+    b.appendChild(avatarEl(sess.nick, sess.av, 'sm'));
+    b.insertAdjacentHTML('beforeend', ' ' + esc(sess.nick) + (n ? ` <span class="badge">${n}</span>` : ''));
     b.onclick = () => openChatFor(sess);
     box.appendChild(b);
   }
@@ -136,6 +139,7 @@ function msgEl(m) {
   const div = document.createElement('div');
   div.className = 'msg ' + (m.mine ? 'mine' : 'theirs');
   div.dataset.mid = m.mid || '';
+  if (!m.mine && activePeer) div.prepend(avatarEl(activePeer.nick, activePeer.av, 'sm'));
   const time = new Date(m.ts).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
   if (m.name) {
     const a = document.createElement('a');

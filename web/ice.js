@@ -112,6 +112,22 @@ export function iceConfig() {
   };
 }
 
+// для UI: есть ли живой TURN (ручной или из кэша воркера) и до какого времени
+export function turnConfigured() {
+  if (manualTurn()) return { on: true, until: null };
+  const c = cacheGet();
+  if (c) {
+    const has = c.iceServers.some(s =>
+      String(typeof s === 'string' ? s : (s && s.urls) || '').startsWith('turn'));
+    if (has) {
+      const until = new Date(c.exp)
+        .toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+      return { on: true, until };
+    }
+  }
+  return { on: false };
+}
+
 function scheduleRefresh() {
   if (refreshing || refreshT != null || !workerUrl('ice')) return;
   const left = mem ? mem.exp - Date.now() : 0;

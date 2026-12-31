@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 struct TestUi {
     clip: MemoryClipboard,
     arm_answer: Mutex<bool>,
+    pres_answer: Mutex<Option<bool>>,
     folder: Option<String>,
 }
 impl UiHost for TestUi {
@@ -41,6 +42,12 @@ impl UiHost for TestUi {
     }
     fn arm_ask(&self) -> bool {
         *self.arm_answer.lock().unwrap()
+    }
+    fn pres_ask(&self, _nick: &str) -> bool {
+        self.pres_answer
+            .lock()
+            .unwrap()
+            .unwrap_or_else(|| *self.arm_answer.lock().unwrap())
     }
 }
 
@@ -80,6 +87,7 @@ async fn main() {
     let ui = Arc::new(TestUi {
         clip: clip.clone(),
         arm_answer: Mutex::new(arm),
+        pres_answer: Mutex::new(None),
         folder,
     });
     let core = Arc::new(RpcCore::new(
@@ -89,6 +97,10 @@ async fn main() {
     ));
     core.set_helper(true);
     core.set_rt(tokio::runtime::Handle::current());
+
+    // пульт презентации: Fake-бэкенд (записывает клавиши, отдаёт сценарий слайдов)
+    let fake_pres = Arc::new(aconn_core::pres::FakeBackend::new());
+    core.pres.set_fake(fake_pres.clone());
 
     // autostart: in-memory, never runs real schtasks
     let fake_auto = Mutex::new(false);
@@ -162,6 +174,29 @@ async fn main() {
                 "test.fs.allowed" => Ok(json!({
                     "allowed": weak_core.upgrade().map(|c| c.fs.allowed()).unwrap_or(false)
                 })),
+                // ---------- пульт презентации (Fake-бэкенд) ----------
+                "test.pres.answer" => {
+                    *ui.pres_answer.lock().unwrap() = args["answer"].as_bool();
+                    Ok(json!({"ok": true}))
+                }
+                "test.pres.keys" => Ok(json!({"keys": fake_pres.keys()})),
+                "test.pres.slide" => {
+                    fake_pres.set_slide(
+                        args["slide"].as_i64().unwrap_or(1),
+                        args["notes"].as_str().unwrap_or(""),
+                    );
+                    if let Some(t) = args["cur"].as_str() {
+                        fake_pres.set_thumb(args["slide"].as_i64().unwrap_or(1), t);
+                    }
+                    if let Some(t) = args["next"].as_str() {
+                        fake_pres.set_thumb(args["slide"].as_i64().unwrap_or(1) + 1, t);
+                    }
+                    Ok(json!({"ok": true}))
+                }
+                "test.pres.fail" => {
+                    *fake_pres.fail.lock().unwrap() = args["on"].as_bool().unwrap_or(false);
+                    Ok(json!({"ok": true}))
+                }
                 _ => return None,
             })
         });

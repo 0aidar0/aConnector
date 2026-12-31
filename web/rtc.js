@@ -2,6 +2,7 @@
 // турбо-полосы (доп. RTCPeerConnection через signal-канал), кадры со смещением.
 import { bus, state, log, fmtSize } from './common.js';
 import { iceConfig } from './ice.js';
+import { avForHello } from './avatar.js';
 
 let sessionIdc = 0;
 
@@ -124,7 +125,7 @@ export class Session {
         c.onmessage = e => this._onSignal(JSON.parse(e.data));
         break;
       case 'ctrl':
-        c.onopen = () => this.ctrl({ t: 'hello', nick: state.nick, caps: state.caps, myId: state.myId, pub: state.myPub, sid: this.sid });
+        c.onopen = () => this.ctrl({ t: 'hello', nick: state.nick, caps: state.caps, myId: state.myId, pub: state.myPub, sid: this.sid, av: avForHello() });
         c.onmessage = e => this._onCtrl(JSON.parse(e.data));
         break;
       case 'data':

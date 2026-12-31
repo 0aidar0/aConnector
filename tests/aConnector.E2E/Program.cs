@@ -70,6 +70,7 @@ namespace aConnector.E2E
                 ("quic", S10_Quic), ("layout", S11_Layout), ("android", S12_Android),
                 ("recovery", S13_IceRecovery), ("sigdrop", S14_SigDrop), ("icecfg", S15_IceCfg),
                 ("lanes-relay", S16_LanesRelay), ("autorejoin", S17_AutoRejoin),
+                ("presentation", S18_Presentation), ("profile", S19_Profile),
             };
             foreach (var (name, fn) in scenarios)
             {
@@ -183,8 +184,8 @@ namespace aConnector.E2E
             return pc;
         }
 
-        static Task Goto(Pc pc, string extra = "") => pc.Page.GotoAsync(pc.Url(extra));
-        static Task GotoRoom(Pc pc, string extra) => pc.Page.GotoAsync(pc.RoomUrl(extra));
+        static Task Goto(Pc pc, string extra = "") => pc.Page.GotoAsync(pc.Url(extra), new() { Timeout = T(45000) });
+        static Task GotoRoom(Pc pc, string extra) => pc.Page.GotoAsync(pc.RoomUrl(extra), new() { Timeout = T(45000) });
         static async Task FillNick(Pc pc)
         {
             var sel = await pc.Page.EvaluateAsync<string>(
@@ -1230,7 +1231,7 @@ namespace aConnector.E2E
   // элементы под видимым оверлеем при opacity:0 и те что внутри контейнера с прокруткой
   const visNoOp = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const overlays = [...document.querySelectorAll('.modal-back, #viewer-wrap, #drop-overlay')].filter(visNoOp);
+  const overlays = [...document.querySelectorAll('.modal-back, #viewer-wrap, #drop-overlay, .drawer-back, #pres-panel')].filter(visNoOp);
   const allMb = [...document.querySelectorAll('#modal-root .modal-back')];
   if (allMb.length && !overlays.length)
     out.push({ rule: 'ovdbg', sel: 'overlay', info: allMb.map(e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
@@ -1461,8 +1462,9 @@ namespace aConnector.E2E
             await Task.Delay(800);
             await View(A.Page, "friend-chat");
 
-            // настройки (скриншоты панели)
+            // настройки (скриншоты панели): кнопка-аватар -> drawer -> «Все настройки»
             await A.Page.ClickAsync("#btn-f-settings");
+            await A.Page.ClickAsync("#pf-settings");
             await View(A.Page, "settings");
             await A.Page.ClickAsync("#btn-close-settings");
 
@@ -1886,6 +1888,183 @@ namespace aConnector.E2E
             var txt = await Eval(u.Page, "() => document.getElementById('u-conn').textContent");
             Assert(txt.Contains("Подключено"), "пользователь вернулся в комнату: " + txt);
             await u.Ctx.CloseAsync(); await adm.Ctx.CloseAsync();
+        }
+
+        // ---------- S18: пульт презентации ----------
+        static async Task S18_Presentation()
+        {
+            // хост — программа (testnode, Fake-бэкенд презентаций), пульт — телефон (Pixel 7)
+            var HOST = await ProgramPc("HOST");
+            var PH = await NewPc("phone", "PH");
+            // счётчик вызовов wakeLock на пульте (до загрузки страницы)
+            await PH.Ctx.AddInitScriptAsync(
+                "window.__wl = 0;" +
+                "if (navigator.wakeLock && navigator.wakeLock.request) {" +
+                "  var _r = navigator.wakeLock.request.bind(navigator.wakeLock);" +
+                "  navigator.wakeLock.request = function(t){ window.__wl++; return _r(t); };" +
+                "} else { navigator.wakeLock = { request: function(){ window.__wl++;" +
+                "  return Promise.resolve({ release: function(){ return Promise.resolve(); } }); } }; }");
+            await Goto(PH);
+            // на хосте считаем нативные события pres-pointer (шина dispatch в native.js)
+            await HOST.Page.EvaluateAsync(
+                "() => { window.__pp = []; __p2pDebug.bus.on('native-pres-pointer', d => window.__pp.push(d)); }");
+            await EnterFriends(HOST); await EnterFriends(PH);
+            var hid = await MyId(HOST);
+            await PH.Page.FillAsync("#f-add-id", hid);
+            await PH.Page.ClickAsync("#btn-f-add");
+            await HOST.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(15000) });
+            await HOST.Page.ClickAsync(".modal .yes");
+            await WaitConn(HOST); await WaitConn(PH);
+            const string sessJs = "[...__p2pDebug.state.sessions.values()].find(s=>s.connected)";
+
+            // --- отказ: хост отвечает pres-deny, панель не открывается
+            await HOST.Native.Call(host.BaseUrl, "test.pres.answer", new { answer = false });
+            await PH.Page.EvaluateAsync("() => __p2pDebug.requestPres(" + sessJs + ")");
+            await Wait(PH.Page, "() => document.getElementById('toasts') && " +
+                "document.getElementById('toasts').innerText.includes('отклон')", 15000);
+            Assert((await Eval(PH.Page, "() => !document.getElementById('pres-panel')")) == "true",
+                "панель пульта не открылась при отказе");
+            Assert((await Eval(PH.Page, "() => !__p2pDebug.remoteActive()")) == "true",
+                "remote сброшен при отказе");
+
+            // --- согласие: pres-ok, панель, баннер на хосте
+            await HOST.Native.Call(host.BaseUrl, "test.pres.answer", new { answer = true });
+            await PH.Page.EvaluateAsync("() => __p2pDebug.requestPres(" + sessJs + ")");
+            await Wait(PH.Page, "() => __p2pDebug.remoteActive() === true", 15000);
+            await Wait(HOST.Page, "() => !!__p2pDebug.hosting()", 15000);
+            await Wait(HOST.Page, "() => !document.getElementById('pres-banner').classList.contains('hidden')", 15000);
+            var st = await HOST.Native.Call(host.BaseUrl, "pres.state");
+            Assert(st.GetProperty("armed").GetBoolean() && st.GetProperty("backend").GetString() == "fake",
+                "pres armed через Fake-бэкенд");
+
+            // --- клавиши: кнопки + прямая отправка; невалидные фильтруются на вебе
+            await PH.Page.ClickAsync("#pres-next");
+            await PH.Page.ClickAsync("#pres-prev");
+            await PH.Page.ClickAsync("#pres-black");
+            await PH.Page.EvaluateAsync("() => { const s = " + sessJs + ";" +
+                " s.ctrl({t:'pres-key',k:'start'}); s.ctrl({t:'pres-key',k:'end'});" +
+                " s.ctrl({t:'pres-key',k:'alt+f4'}); s.ctrl({t:'pres-key',k:'delete'}); }");
+            await Task.Delay(T(1500));
+            var keys = (await HOST.Native.Call(host.BaseUrl, "test.pres.keys")).GetProperty("keys")
+                .EnumerateArray().Select(e => e.GetString()).ToList();
+            Assert(keys.SequenceEqual(new[] { "next", "prev", "black", "start", "end" }),
+                "нативно записаны только валидные клавиши: " + string.Join(",", keys));
+            // нативный белый список: прямой вызов тоже отклоняется
+            var nat = await Eval(HOST.Page, "async () => { try { await __p2pDebug.callNative('pres.key',{k:'alt+f4'}); return 'noerr'; } catch(e){ return 'err'; } }");
+            Assert(nat == "err", "нативный pres.key отклонил 'alt+f4'");
+
+            // --- pres-state: заметки и миниатюры на пульте (разметка в заметках — текст)
+            await HOST.Native.Call(host.BaseUrl, "test.pres.slide",
+                new { slide = 2, notes = "заметки к слайду <img src=x>", cur = "aGk=", next = "aGVsbG8=" });
+            await Wait(PH.Page, "() => document.getElementById('pres-nums').textContent.trim() === '2 / 3'", 15000);
+            await Wait(PH.Page, "() => document.getElementById('pres-notes').textContent.includes('слайду')", 15000);
+            Assert((await Eval(PH.Page, "() => document.getElementById('pres-notes').querySelectorAll('img').length")) == "0",
+                "заметки отображаются как текст");
+            await Wait(PH.Page, "() => { const i = document.getElementById('pres-cur');" +
+                " return !!(i && i.src && !i.classList.contains('hidden') && i.src.endsWith('aGk=')); }", 15000);
+            await Wait(PH.Page, "() => { const i = document.getElementById('pres-next-thumb');" +
+                " return !!(i && i.src && !i.classList.contains('hidden') && i.src.endsWith('aGVsbG8=')); }", 15000);
+
+            // --- указка: 'pp' по input-каналу -> pres.pointer -> событие 'pres-pointer' на хосте
+            var PTR = await PH.Ctx.NewPageAsync();
+            await PTR.GotoAsync(host.BaseUrl + "/pointer.html");
+            await Wait(PTR, "() => !!window.__pointer", 15000);
+            await PH.Page.EvaluateAsync("() => { const s = " + sessJs + ";" +
+                " s.inputSend({t:'pp',x:0.5,y:0.5,on:true,mode:'dot'},false); }");
+            await Wait(HOST.Page, "() => window.__pp && window.__pp.length > 0", 15000);
+            // страница оверлея получает те же события: точка рисуется и сама гаснет за 2 с
+            await PTR.EvaluateAsync("() => __pointer.show({t:'pp',x:0.5,y:0.5,on:true,mode:'dot'})");
+            await Task.Delay(200);
+            var px = await Eval(PTR, "() => { const c = document.getElementById('cv');" +
+                " const d = c.getContext('2d').getImageData(Math.floor(c.width/2), Math.floor(c.height/2), 1, 1).data;" +
+                " return d[3] > 0; }");
+            Assert(px == "true", "точка указки нарисована на overlay");
+            Shot(PTR, "pres_pointer_dot");
+            await Task.Delay(2300);
+            var cleared = await Eval(PTR, "() => { const c = document.getElementById('cv');" +
+                " const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;" +
+                " for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return false; return true; }");
+            Assert(cleared == "true", "точка указки автоматически скрылась через 2 с");
+            await PTR.CloseAsync();
+
+            // --- layout панели пульта (тач-вьюпорты телефона)
+            var layoutDir = Path.Combine(outDir, "layout");
+            Directory.CreateDirectory(layoutDir);
+            var errs = new List<(string, string)>();
+            await Check(PH.Page, "pres-panel", 412, 915, true, errs, layoutDir);
+            await Check(PH.Page, "pres-panel", 360, 740, true, errs, layoutDir);
+            foreach (var e in errs) Console.WriteLine("  layout " + e.Item1 + ": " + e.Item2);
+            Assert(errs.Count == 0, "layout pres-panel: " + (errs.Count > 0 ? errs[0].Item1 + " " + errs[0].Item2 : ""));
+
+            // --- таймер и wakeLock
+            await Wait(PH.Page, "() => window.__wl > 0", 15000);
+            await Wait(PH.Page, "() => document.getElementById('pres-timer').textContent !== '00:00'", 30000);
+
+            // --- путь Ctrl+Alt+End: нативный disarm (крючок того же разрыва) -> pres-disarmed -> pres-end
+            await HOST.Native.Call(host.BaseUrl, "pres.disarm", new { });
+            await Wait(PH.Page, "() => !document.getElementById('pres-panel')", 15000);
+            await Wait(HOST.Page, "() => document.getElementById('pres-banner').classList.contains('hidden')", 15000);
+            Assert((await Eval(HOST.Page, "() => !__p2pDebug.hosting()")) == "true",
+                "хост сброшен после нативного disarm");
+
+            // --- повторное согласие и стоп со стороны хоста (кнопка СТОП в баннере)
+            await PH.Page.EvaluateAsync("() => __p2pDebug.requestPres(" + sessJs + ")");
+            await Wait(PH.Page, "() => __p2pDebug.remoteActive() === true", 15000);
+            await Wait(HOST.Page, "() => !!__p2pDebug.hosting()", 15000);
+            await HOST.Page.ClickAsync("#btn-pres-stop");
+            await Wait(PH.Page, "() => !document.getElementById('pres-panel')", 15000);
+            await Wait(HOST.Page, "() => document.getElementById('pres-banner').classList.contains('hidden')", 15000);
+            await HOST.Ctx.CloseAsync(); await PH.Ctx.CloseAsync();
+        }
+
+        // ---------- S19: профиль ----------
+        static async Task S19_Profile()
+        {
+            var A = await ProgramPc("A"); var B = await ProgramPc("B");
+            await EnterFriends(A); await EnterFriends(B);
+            var bid = await MyId(B);
+            await A.Page.FillAsync("#f-add-id", bid);
+            await A.Page.ClickAsync("#btn-f-add");
+            await B.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(15000) });
+            await B.Page.ClickAsync(".modal .yes");
+            await WaitConn(A); await WaitConn(B);
+            var bPub = (await Eval(B.Page, "() => __p2pDebug.state.myPub")).Trim('"');
+
+            // drawer открывается и без перекрытий на всех 5 вьюпортах
+            var layoutDir = Path.Combine(outDir, "layout");
+            Directory.CreateDirectory(layoutDir);
+            var errs = new List<(string, string)>();
+            await A.Page.EvaluateAsync("() => __p2pDebug.openDrawer()");
+            await Wait(A.Page, "() => !!document.getElementById('profile-drawer')", 10000);
+            foreach (var (w, h) in VIEWPORTS)
+                await Check(A.Page, "profile-drawer", w, h, false, errs, layoutDir);
+            Assert(errs.Count == 0, "layout profile-drawer: " + (errs.Count > 0 ? errs[0].Item1 + " " + errs[0].Item2 : ""));
+            await A.Page.SetViewportSizeAsync(1366, 768);
+
+            // отпечаток личности: 4 группы по 8 hex
+            await Wait(A.Page, "() => { const f = document.getElementById('pf-fp');" +
+                " return f && /^[0-9a-f]{8}( [0-9a-f]{8}){3}$/.test(f.textContent); }", 15000);
+
+            // вредоносный av в hello: цвет вне палитры -> av отклонён целиком
+            await B.Page.EvaluateAsync("(a) => { const s = [...__p2pDebug.state.sessions.values()].find(s=>s.connected);" +
+                " s.ctrl({t:'hello', nick:s.nick, myId:a.id, pub:a.pub, av:{c:99, e:'<img src=x>'}}); }",
+                new { id = bid, pub = bPub });
+            await Wait(A.Page, "() => [...__p2pDebug.state.sessions.values()].find(s=>s.connected).av === null", 15000);
+            // разметка в эмодзи -> эмодзи вырезан, цвет палитры сохранён, HTML не попал в DOM
+            await B.Page.EvaluateAsync("(a) => { const s = [...__p2pDebug.state.sessions.values()].find(s=>s.connected);" +
+                " s.ctrl({t:'hello', nick:s.nick, myId:a.id, pub:a.pub, av:{c:2, e:'<b>x</b>'}}); }",
+                new { id = bid, pub = bPub });
+            await Wait(A.Page, "() => { const s = [...__p2pDebug.state.sessions.values()].find(s=>s.connected);" +
+                " return s.av && s.av.c === 2 && s.av.e === ''; }", 15000);
+            Assert((await Eval(A.Page, "() => document.querySelectorAll('.avatar img').length")) == "0",
+                "разметка из av не попала в DOM");
+
+            // активные сессии в drawer + «Отключить» разрывает соединение
+            await Wait(A.Page, "() => document.querySelectorAll('#pf-sessions .pf-sess button').length >= 1", 15000);
+            await A.Page.ClickAsync("#pf-sessions .pf-sess button");
+            await Wait(A.Page, "() => ![...__p2pDebug.state.sessions.values()].some(s=>s.connected)", 15000);
+            Shot(A.Page, "profile_drawer");
+            await A.Ctx.CloseAsync(); await B.Ctx.CloseAsync();
         }
 
         static void WriteReport()

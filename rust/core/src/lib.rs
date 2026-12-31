@@ -4,6 +4,7 @@ pub mod clip;
 pub mod fs;
 pub mod helper_ws;
 pub mod input;
+pub mod pres;
 pub mod quic;
 pub mod rpc;
 

@@ -102,6 +102,20 @@ impl UiHost for TauriUi {
     fn arm_ask(&self) -> bool {
         false // на телефоне управлять телефоном нельзя
     }
+    #[cfg(windows)]
+    fn pres_ask(&self, nick: &str) -> bool {
+        win::yes_no(
+            "aConnector — пульт презентации",
+            &format!(
+                "{} хочет управлять презентацией: только листание слайдов и указка. Мышь и клавиатура недоступны. Разрешить?",
+                nick
+            ),
+        )
+    }
+    #[cfg(not(windows))]
+    fn pres_ask(&self, _nick: &str) -> bool {
+        false // телефон — только пульт, не хост
+    }
 }
 
 struct State {
@@ -148,6 +162,71 @@ fn spawn_room(app: &AppHandle, url: &str, _title: &str) -> Result<String, String
 #[tauri::command]
 async fn open_room(app: AppHandle, url: String, title: Option<String>) -> Result<String, String> {
     spawn_room(&app, &url, &title.unwrap_or_else(|| "aConnector — комната".into()))
+}
+
+// ---------- оверлей указки (Windows) ----------
+#[cfg(windows)]
+fn pres_overlay_open(app: &AppHandle, mon_idx: i64) {
+    if app.get_webview_window("pres-pointer").is_some() {
+        return;
+    }
+    let w = match tauri::WebviewWindowBuilder::new(
+        app,
+        "pres-pointer",
+        tauri::WebviewUrl::App("pointer.html".into()),
+    )
+    .transparent(true)
+    .decorations(false)
+    .shadow(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .focused(false)
+    .visible(true)
+    .build()
+    {
+        Ok(w) => w,
+        Err(e) => {
+            applog::log(&format!("pres-pointer window: {}", e));
+            return;
+        }
+    };
+    let _ = w.set_ignore_cursor_events(true);
+    // монитор: из pres.monitor (если задан) иначе главный
+    if let Ok(mons) = app.available_monitors() {
+        let mon = if mon_idx >= 0 && (mon_idx as usize) < mons.len() {
+            Some(&mons[mon_idx as usize])
+        } else {
+            mons.first()
+        };
+        if let Some(m) = mon {
+            let _ = w.set_position(tauri::Position::Physical(*m.position()));
+            let _ = w.set_size(tauri::Size::Physical(*m.size()));
+        }
+    }
+    // WS_EX_NOACTIVATE|TRANSPARENT|LAYERED|TOOLWINDOW: никогда не забирать фокус
+    if let Ok(hwnd) = w.hwnd() {
+        unsafe {
+            use windows::Win32::UI::WindowsAndMessaging::*;
+            let h = windows::Win32::Foundation::HWND(hwnd.0);
+            let ex = GetWindowLongW(h, GWL_EXSTYLE);
+            SetWindowLongW(
+                h,
+                GWL_EXSTYLE,
+                ex | WS_EX_NOACTIVATE.0 as i32
+                    | WS_EX_TRANSPARENT.0 as i32
+                    | WS_EX_LAYERED.0 as i32
+                    | WS_EX_TOOLWINDOW.0 as i32,
+            );
+        }
+    }
+    applog::log("pres-pointer overlay opened");
+}
+
+#[cfg(windows)]
+fn pres_overlay_close(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("pres-pointer") {
+        let _ = w.close();
+    }
 }
 
 #[tauri::command]
@@ -281,6 +360,43 @@ pub fn run() {
                 });
             }
 
+            // оверлей указки: открыть/закрыть по pres-armed/disarmed,
+            // кадры указки — напрямую в окно pres-pointer
+            #[cfg(windows)]
+            {
+                let h = handle.clone();
+                let core = app.state::<State>().core.clone();
+                app.state::<State>().core.events.subscribe(move |ev, data| {
+                    match ev {
+                        "pres-armed" => {
+                            let h2 = h.clone();
+                            let mon = core.pres.monitor();
+                            let _ = h.run_on_main_thread(move || pres_overlay_open(&h2, mon));
+                        }
+                        "pres-disarmed" => {
+                            let h2 = h.clone();
+                            let _ = h.run_on_main_thread(move || pres_overlay_close(&h2));
+                        }
+                        "pres-monitor" => {
+                            // смена монитора: пересоздать оверлей на новом
+                            // (только если оверлей уже открыт — armed)
+                            if h.get_webview_window("pres-pointer").is_some() {
+                                let h2 = h.clone();
+                                let mon = core.pres.monitor();
+                                let _ = h.run_on_main_thread(move || {
+                                    pres_overlay_close(&h2);
+                                    pres_overlay_open(&h2, mon);
+                                });
+                            }
+                        }
+                        "pres-pointer" => {
+                            let _ = h.emit_to("pres-pointer", "pres-pointer", data.clone());
+                        }
+                        _ => {}
+                    }
+                });
+            }
+
             #[cfg(windows)]
             {
                 // clipboard watcher -> native-ev 'clip'
@@ -345,6 +461,27 @@ pub fn run() {
                                 Err(e) => applog::log(&format!("room-test fail: {}", e)),
                             }
                         });
+                    });
+                }
+
+                // --pres-smoke: тестовый крючок. Без диалога армит пульт,
+                // шлёт next + кадры указки; баннер/оверлей работают по событиям.
+                if std::env::args().any(|a| a == "--pres-smoke") {
+                    let core = app.state::<State>().core.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        core.pres.arm("smoke-test");
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                        let _ = core.pres.key("next");
+                        for i in 0..30 {
+                            core.pres.pointer(&json!({
+                                "x": 0.2 + 0.1 * (i % 6) as f64,
+                                "y": 0.3,
+                                "on": true,
+                                "mode": "dot"
+                            }));
+                            std::thread::sleep(std::time::Duration::from_millis(350));
+                        }
                     });
                 }
             }
