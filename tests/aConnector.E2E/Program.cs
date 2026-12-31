@@ -836,6 +836,8 @@ namespace aConnector.E2E
                     let rawsess = 0;
                     {
                         const lane0 = sess.lanes[0], dc = lane0.dc;
+                        if (dc.readyState !== 'open')
+                            await new Promise((res, rej) => { dc.addEventListener('open', res, {once:true}); setTimeout(() => rej(new Error('lane0 dc не открылся')), 15000); });
                         const N = 60 * 1024 * 1024;
                         const chunk = new Uint8Array(sess.chunkSize());
                         const t = performance.now();

@@ -258,6 +258,15 @@ export class Session {
       if (this.signalReady)
         this.ch.signal.send(JSON.stringify({ lane: i, description: pc.localDescription }));
     })().catch(e => console.error('lane offer', e));
+    // сторожок: полоса не поднялась за 10 с — пересоздаём (редкая потеря SDP/кандидата)
+    lane._wd = setTimeout(() => {
+      if (this.closed || lane.dead) return;
+      if (pc.connectionState === 'connected' || (lane.dc && lane.dc.readyState === 'open')) return;
+      try { pc.close(); } catch {}
+      if (this._lanePending[i] === lane) delete this._lanePending[i];
+      const ix = this.lanes.indexOf(lane); if (ix >= 0) this.lanes.splice(ix, 1);
+      if (!this.closed && this.signalReady && !this._lanePending[i]) this._mkLane(i);
+    }, 10000);
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         lane.dead = true;
@@ -274,6 +283,12 @@ export class Session {
 
   async _onLaneSignal(m) {
     let lane = this._lanePending[m.lane];
+    if (lane && m.description && m.description.type === 'offer') {
+      // повторный оффер той же полосы (сторожок пересоздал) — начинаем с чистого pc
+      try { lane.pc.close(); } catch {}
+      const ix = this.lanes.indexOf(lane); if (ix >= 0) this.lanes.splice(ix, 1);
+      lane = null; delete this._lanePending[m.lane];
+    }
     if (!lane) {
       const pc = new RTCPeerConnection(iceConfig());
       lane = this._lanePending[m.lane] = { pc, drain: [] };
