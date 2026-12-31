@@ -110,6 +110,7 @@ async function renderDrawer() {
       <button id="pf-log">Журнал</button>
       <button id="pf-about">О программе</button>
       <button id="pf-tray" class="hidden">Свернуть в трей</button>
+      <button id="pf-leave" class="pf-phone-only">Выйти</button>
     </div>`;
 
   // аватар + палитра
@@ -271,6 +272,8 @@ function renderActions() {
     back.querySelector('.yes').onclick = () => back.remove();
     document.body.appendChild(back);
   };
+  const lv = q('#pf-leave');
+  if (lv) lv.onclick = () => { closeDrawer(); el('btn-leave-friends')?.click(); };
   if (isTauri && state.platform !== 'android') {
     const t = q('#pf-tray');
     if (t) {

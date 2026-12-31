@@ -718,6 +718,6 @@ if (qs.get('debug') === '1') {
   initIce, refreshIce, iceConfig, nudgeSessions,
     openChatFor, readRemote, writeRemote, requestView, requestControl, sendMyClip,
     addFriendById, connectFriends, joinByCode, configureShare, toast, openRoom, receivedFiles,
-    requestPres, hostStop, stopRemote, remoteActive, hosting, openDrawer };
+    requestPres, hostStop, stopRemote, remoteActive, hosting, openDrawer, confirmModal };
   log('DEBUG режим включён.');
 }

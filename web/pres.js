@@ -8,6 +8,7 @@ import { confirmModal, requestView } from './remote.js';
 export const PRES_KEYS = ['next', 'prev', 'first', 'last', 'start', 'start_here', 'end', 'black', 'white'];
 
 let hostSess = null;   // я — хост: какой сессии разрешён пульт
+let hostPending = false; // идёт диалог согласия — новые pres-req отклоняем
 let remote = null;     // я — пульт: {sess}
 let wakeLock = null;
 
@@ -35,7 +36,9 @@ function onCtrl(sess, m) {
   switch (m.t) {
     case 'pres-req': return hostReq(sess);
     case 'pres-key': return hostKey(sess, m.k);
-    case 'pres-monitor': return callNative('pres.monitor', { index: m.i | 0 }).catch(() => {});
+    case 'pres-monitor':
+      if (hostSess === sess) callNative('pres.monitor', { index: m.i | 0 }).catch(() => {});
+      return;
     case 'pres-ok': return remoteOk(sess);
     case 'pres-deny': return remoteDeny(sess, m.reason);
     case 'pres-end':
@@ -55,7 +58,7 @@ function onRemoteInput(sess, m) {
 
 // ============================ ХОСТ ============================
 async function hostReq(sess) {
-  if (hostSess || remote) {
+  if (hostSess || remote || hostPending) {
     sess.ctrl({ t: 'pres-deny', reason: 'пульт уже занят' });
     return;
   }
@@ -63,6 +66,8 @@ async function hostReq(sess) {
     sess.ctrl({ t: 'pres-deny', reason: 'нужна программа aConnector' });
     return;
   }
+  hostPending = true;
+  try {
   // одно подтверждение: на Windows — нативное yes_no в pres.arm;
   // в окружении webview (старый хост без диалога) — веб-модал.
   let ok;
@@ -84,6 +89,7 @@ async function hostReq(sess) {
     if (st && st.armed && hostSess === sess)
       sess.ctrl(Object.assign({ t: 'pres-state' }, st));
   }).catch(() => {});
+  } finally { hostPending = false; }
 }
 
 function hostKey(sess, k) {

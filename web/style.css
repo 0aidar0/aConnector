@@ -1,4 +1,4 @@
-/* aConnector — дизайн-система «солнце и небо» */
+﻿/* aConnector вЂ” РґРёР·Р°Р№РЅ-СЃРёСЃС‚РµРјР° В«СЃРѕР»РЅС†Рµ Рё РЅРµР±РѕВ» */
 * { box-sizing: border-box; }
 :root {
   --sky-top: #7EC8F5;
@@ -27,9 +27,9 @@ body {
 }
 .sprite { display: none; }
 #particles { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
-body > *:not(#particles):not(.sprite):not(.modal-back):not(#viewer-wrap):not(#drop-overlay):not(#toasts):not(#host-banner) { position: relative; z-index: 1; }
+body > *:not(#particles):not(.sprite):not(.modal-back):not(#viewer-wrap):not(#drop-overlay):not(#toasts):not(#host-banner):not(.drawer-back):not(#pres-banner):not(#pres-panel) { position: relative; z-index: 1; }
 
-/* ---------- типографика ---------- */
+/* ---------- С‚РёРїРѕРіСЂР°С„РёРєР° ---------- */
 h1 { font-size: 28px; margin: 0 0 8px; }
 h2 { font-size: 20px; margin: .6em 0 .4em; }
 h3 { font-size: 16px; margin: .6em 0 .4em; }
@@ -38,7 +38,7 @@ p, li, .hint { overflow-wrap: anywhere; }
 .hint { color: var(--ink-soft); font-size: 13px; }
 a { color: var(--accent-dark); }
 
-/* ---------- элементы ---------- */
+/* ---------- СЌР»РµРјРµРЅС‚С‹ ---------- */
 button {
   font: inherit; cursor: pointer; border: 0; border-radius: var(--r-sm);
   padding: .5em .9em; min-height: 36px; background: #E3F2FC; color: var(--ink);
@@ -111,7 +111,7 @@ progress::-webkit-progress-value {
 progress::-moz-progress-bar { background: linear-gradient(90deg, var(--sun-d), var(--sun)); border-radius: 6px; }
 @keyframes prog-shimmer { from { background-position: 0 0, -60px 0; } to { background-position: 0 0, 60px 0; } }
 
-/* ---------- карточки / стекло ---------- */
+/* ---------- РєР°СЂС‚РѕС‡РєРё / СЃС‚РµРєР»Рѕ ---------- */
 .card {
   background: var(--card); border-radius: var(--r-lg); padding: 16px;
   margin: 12px 0; box-shadow: var(--sh-card);
@@ -128,7 +128,7 @@ progress::-moz-progress-bar { background: linear-gradient(90deg, var(--sun-d), v
 .card h3, .card h2, .card b { overflow-wrap: anywhere; }
 .card h3 { display: block; overflow: hidden; text-overflow: ellipsis; }
 
-/* ---------- главный экран ---------- */
+/* ---------- РіР»Р°РІРЅС‹Р№ СЌРєСЂР°РЅ ---------- */
 .center-screen { min-height: calc(100vh - 56px); min-height: calc(100dvh - 56px); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .home { width: 100%; max-width: 720px; display: flex; flex-direction: column; gap: 12px; animation: enter var(--t-med) ease-out; }
 .home-head { display: flex; align-items: center; gap: 12px; padding: 10px 16px; margin: 0; flex-wrap: wrap; }
@@ -170,7 +170,7 @@ button:focus-visible, .tile:focus-visible, .icon-btn:focus-visible, a:focus-visi
 .tile-go { width: 100%; font-weight: 600; background: linear-gradient(180deg, var(--sun), var(--sun-d)); color: #3A2A00; }
 .badges-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; margin: 4px 0; }
 
-/* ---------- шапки / вкладки ---------- */
+/* ---------- С€Р°РїРєРё / РІРєР»Р°РґРєРё ---------- */
 header.top {
   display: flex; gap: 10px; align-items: center; flex-wrap: wrap;
   padding: 8px 16px; background: rgba(255,255,255,.82);
@@ -199,7 +199,7 @@ main { padding: 0 16px 32px; }
 @keyframes enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 .room-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
-/* ---------- баннеры ---------- */
+/* ---------- Р±Р°РЅРЅРµСЂС‹ ---------- */
 #host-banner {
   position: fixed; top: 0; left: 0; right: 0; z-index: 100;
   background: var(--danger); color: #fff; padding: 10px 16px; text-align: center; font-weight: 600;
@@ -215,7 +215,7 @@ main { padding: 0 16px 32px; }
   pointer-events: none; overflow-wrap: anywhere;
 }
 
-/* ---------- файловый менеджер ---------- */
+/* ---------- С„Р°Р№Р»РѕРІС‹Р№ РјРµРЅРµРґР¶РµСЂ ---------- */
 .fm-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 12px; }
 .fm-panel { display: flex; flex-direction: column; min-height: 220px; min-width: 0; }
 .fm-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
@@ -237,7 +237,7 @@ main { padding: 0 16px 32px; }
 button.drive { margin: 4px; }
 textarea.ed { width: 100%; height: 50vh; }
 
-/* ---------- экраны ---------- */
+/* ---------- СЌРєСЂР°РЅС‹ ---------- */
 .screens-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 12px; padding: 8px 0; }
 .screen-cell { position: relative; background: #000; border-radius: var(--r-md); overflow: hidden; cursor: pointer; transition: transform var(--t-med) ease-out; }
 .screen-cell:hover { transform: scale(1.02); }
@@ -253,7 +253,7 @@ textarea.ed { width: 100%; height: 50vh; }
 #viewer-wrap .row { color: #fff; }
 #remote-video { flex: 1; width: 100%; min-height: 0; object-fit: contain; background: #000; border-radius: var(--r-sm); }
 
-/* ---------- модалы ---------- */
+/* ---------- РјРѕРґР°Р»С‹ ---------- */
 .modal-back {
   position: fixed; inset: 0; z-index: 95; display: flex; align-items: center; justify-content: center;
   background: rgba(13,43,69,.55); padding: 16px;
@@ -271,7 +271,7 @@ textarea.ed { width: 100%; height: 50vh; }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: scale(.94); } }
 
-/* выезжающая панель настроек */
+/* РІС‹РµР·Р¶Р°СЋС‰Р°СЏ РїР°РЅРµР»СЊ РЅР°СЃС‚СЂРѕРµРє */
 .slide-back { justify-content: flex-end; align-items: stretch; padding: 0; }
 .slide-over {
   max-width: 420px; border-radius: var(--r-lg) 0 0 var(--r-lg); max-height: 100vh; max-height: 100dvh;
@@ -280,9 +280,9 @@ textarea.ed { width: 100%; height: 50vh; }
 }
 @keyframes slide-in { from { transform: translateX(60px); opacity: 0; } }
 
-/* ---------- тосты ---------- */
+/* ---------- С‚РѕСЃС‚С‹ ---------- */
 #toasts {
-  position: fixed; right: 16px; bottom: 16px; z-index: 110;
+  position: fixed; right: 16px; bottom: 16px; z-index: 130;
   display: flex; flex-direction: column; gap: 8px; max-width: min(360px, calc(100vw - 32px));
   pointer-events: none;
 }
@@ -297,7 +297,7 @@ textarea.ed { width: 100%; height: 50vh; }
 .toast.warn { background: #7A5200; }
 .toast.err { background: var(--danger); }
 
-/* ---------- чат ---------- */
+/* ---------- С‡Р°С‚ ---------- */
 .chat-wrap { display: flex; gap: 12px; height: 70vh; min-width: 0; }
 .convs { width: 160px; flex: 0 0 160px; min-width: 0; max-width: 160px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
 button.conv { text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -317,7 +317,7 @@ button.conv { text-align: left; white-space: nowrap; overflow: hidden; text-over
 .chat-input-row input { flex: 1 1 auto; min-width: 0; width: auto; }
 .chat-input-row button { flex: 0 0 auto; }
 
-/* ---------- журналы ---------- */
+/* ---------- Р¶СѓСЂРЅР°Р»С‹ ---------- */
 #log, #log-u, #log-f, #activity-log { list-style: none; padding: 0; font-size: 13px; max-height: 40vh; overflow: auto; }
 #log li, #log-u li, #log-f li, #activity-log li { padding: 2px 0; border-bottom: 1px solid #E6F2FB; }
 #log .t, #log-u .t, #log-f .t, #activity-log .t { color: var(--ink-soft); margin-right: 8px; font-size: 12px; }
@@ -330,14 +330,14 @@ li.warn { color: #8A5A00; }
 
 .user-card .hint { overflow-wrap: anywhere; }
 
-/* ---------- телефоны ---------- */
+/* ---------- С‚РµР»РµС„РѕРЅС‹ ---------- */
 @media (max-width: 640px) {
   .chat-wrap { flex-direction: column; height: auto; }
   .convs { width: 100%; flex: 0 0 auto; max-width: none; flex-direction: row; overflow-x: auto; }
   .chat-main { min-height: 55vh; }
   header.top { font-size: 14px; }
   .fm-name { max-width: 130px; }
-  /* таблица файлов -> стек строк */
+  /* С‚Р°Р±Р»РёС†Р° С„Р°Р№Р»РѕРІ -> СЃС‚РµРє СЃС‚СЂРѕРє */
   .fm-table thead { display: none; }
   .fm-table, .fm-table tbody, .fm-table tr, .fm-table td { display: block; width: 100%; }
   .fm-table tr { border-top: 1px solid #E0F0FC; padding: 4px 0; }
@@ -357,7 +357,7 @@ li.warn { color: #8A5A00; }
   #lite-banner a { display: inline-block; min-height: 40px; line-height: 40px; padding: 0 4px; }
 }
 
-/* ---------- без анимаций ---------- */
+/* ---------- Р±РµР· Р°РЅРёРјР°С†РёР№ ---------- */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: .01ms !important;
@@ -367,7 +367,7 @@ li.warn { color: #8A5A00; }
   .logo-sun, .pill.green, progress::-webkit-progress-value { animation: none !important; }
 }
 
-/* ---------- аватары ---------- */
+/* ---------- Р°РІР°С‚Р°СЂС‹ ---------- */
 .avatar {
   display: inline-flex; align-items: center; justify-content: center;
   width: 34px; height: 34px; border-radius: 50%; color: #fff;
@@ -378,20 +378,30 @@ li.warn { color: #8A5A00; }
 .avatar.lg { width: 56px; height: 56px; font-size: 20px; }
 .avatar.av-emoji { font-size: 1.3em; background-clip: padding-box; }
 button.avatar-btn {
-  width: 40px; height: 40px; border-radius: 50%; padding: 0;
+  width: 44px; height: 44px; border-radius: 50%; padding: 0;
   display: inline-flex; align-items: center; justify-content: center; overflow: hidden;
 }
 button.avatar-btn .avatar { margin: 0; }
+button.avatar-btn .avatar.sm { width: 36px; height: 36px; font-size: 14px; }
+/* С€Р°РїРєР° РґСЂСѓР·РµР№ РІ РѕРґРЅСѓ СЃС‚СЂРѕРєСѓ РЅР° С‚РµР»РµС„РѕРЅРµ: В«Р’С‹Р№С‚РёВ» РїРµСЂРµРµР·Р¶Р°РµС‚ РІ РїР°РЅРµР»СЊ РїСЂРѕС„РёР»СЏ */
+@media (max-width: 640px) {
+  header.top { flex-wrap: nowrap; }
+  header.top .brand { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #btn-leave-friends { display: none; }
+}
+.pf-phone-only { display: none; }
+@media (max-width: 640px) { .pf-phone-only { display: inline-block; } }
 
-/* ---------- меню профиля ---------- */
+/* ---------- РјРµРЅСЋ РїСЂРѕС„РёР»СЏ ---------- */
 .drawer-back {
-  position: fixed; inset: 0; z-index: 96;
+  position: fixed; inset: 0; z-index: 120;
   background: rgba(13,43,69,.45);
   display: flex; justify-content: flex-end; align-items: stretch;
   animation: fade-in var(--t-fast) ease-out;
 }
 .drawer {
-  width: min(420px, 100vw); max-width: 100vw; overflow-y: auto;
+  width: min(420px, 100vw); max-width: 100vw; height: 100%; max-height: 100dvh;
+  overflow-y: auto; overscroll-behavior: contain;
   background: #fff; padding: 16px 20px calc(16px + env(safe-area-inset-bottom,0px));
   border-radius: var(--r-lg) 0 0 var(--r-lg); box-shadow: var(--sh-pop);
   animation: slide-in var(--t-med) ease-out;
@@ -399,13 +409,26 @@ button.avatar-btn .avatar { margin: 0; }
 @media (max-width: 719px) {
   .drawer-back { align-items: flex-end; }
   .drawer {
-    width: 100%; max-height: 85vh; max-height: 85dvh;
+    width: 100%; height: auto; max-height: 90dvh;
     border-radius: var(--r-lg) var(--r-lg) 0 0;
     animation: sheet-in var(--t-med) ease-out;
   }
   @keyframes sheet-in { from { transform: translateY(60px); opacity: 0; } }
 }
-.drawer-head { display: flex; gap: 10px; align-items: center; margin-bottom: 8px; }
+/* РїРѕРєР° РѕС‚РєСЂС‹С‚Р° РїР°РЅРµР»СЊ/РјРѕРґР°Р» вЂ” С‚РѕСЃС‚С‹ РЅРµ РґРѕР»Р¶РЅС‹ РµС‘ РїРµСЂРµРєСЂС‹РІР°С‚СЊ:
+   РЅР° РџРљ СЃРґРІРёРіР°РµРј РІР»РµРІРѕ, РЅР° С‚РµР»РµС„РѕРЅРµ (С€С‚РѕСЂРєР° СЃРЅРёР·Сѓ) вЂ” РЅР°РІРµСЂС… */
+body:has(.drawer-back) #toasts, body:has(.modal-back) #toasts { left: 16px; right: auto; }
+@media (max-width: 719px) {
+  body:has(.drawer-back) #toasts, body:has(.modal-back) #toasts {
+    top: 8px; bottom: auto; left: 8px; right: 8px;
+  }
+}
+.drawer-head {
+  display: flex; gap: 10px; align-items: center;
+  position: sticky; top: 0; z-index: 2; background: #fff;
+  margin: -16px -20px 8px; padding: 16px 20px 10px;
+  border-bottom: 1px solid #E6F2FB;
+}
 .drawer-head input { min-width: 0; flex: 1; }
 .pf-palette { display: flex; gap: 6px; margin: 8px 0; flex-wrap: wrap; }
 .pf-color {
@@ -419,7 +442,7 @@ button.avatar-btn .avatar { margin: 0; }
 button.mini { padding: 2px 8px; font-size: 12px; min-height: 0; }
 code#pf-fp { font-size: 13px; letter-spacing: 1px; }
 
-/* ---------- баннер пульта ---------- */
+/* ---------- Р±Р°РЅРЅРµСЂ РїСѓР»СЊС‚Р° ---------- */
 #pres-banner {
   position: fixed; top: 0; left: 0; right: 0; z-index: 99;
   background: #7A5200; color: #fff; padding: 8px 16px; text-align: center; font-weight: 600;
@@ -427,7 +450,7 @@ code#pf-fp { font-size: 13px; letter-spacing: 1px; }
 #pres-banner button { background: #fff; color: var(--danger); font-weight: 700; }
 body:has(#host-banner:not(.hidden)) #pres-banner { top: 42px; }
 
-/* ---------- панель пульта ---------- */
+/* ---------- РїР°РЅРµР»СЊ РїСѓР»СЊС‚Р° ---------- */
 #pres-panel {
   position: fixed; inset: 0; z-index: 85; background: #0d2b45; color: #fff;
   display: flex; flex-direction: column; padding: 12px calc(12px + env(safe-area-inset-right,0px))
@@ -439,7 +462,7 @@ body:has(#host-banner:not(.hidden)) #pres-banner { top: 42px; }
 .pres-timer { background: none; border: 1px solid #467; color: #fff; font-size: 18px; min-width: 76px; }
 .pres-top b { font-size: 20px; }
 #pres-clock { margin-left: auto; opacity: .8; }
-#pres-close { background: none; color: #fff; }
+#pres-close { background: none; color: #fff; min-width: 44px; min-height: 44px; }
 .pres-title { text-align: center; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pres-slide {
   flex: 1 1 auto; min-height: 90px; display: flex; align-items: center; justify-content: center;
@@ -451,13 +474,14 @@ body:has(#host-banner:not(.hidden)) #pres-banner { top: 42px; }
 .pres-notes-row { flex: 0 0 auto; }
 .pres-notes-head { display: flex; align-items: center; gap: 8px; }
 .pres-notes-head .hint { color: #9fc4e3; flex: 1; }
-.pres-notes-head button { padding: 1px 8px; }
+.pres-notes-head button { padding: 1px 8px; min-width: 40px; min-height: 40px; }
 #pres-next-thumb { height: 40px; border-radius: 4px; margin-left: auto; }
 .pres-notes {
   background: #10355a; border-radius: var(--r-md); padding: 8px 10px;
   max-height: 20vh; overflow-y: auto; margin-top: 4px; white-space: pre-wrap;
 }
 .pres-pad { flex: 0 0 auto; }
+.pres-pad .hint { color: #cfe4f5; }
 .pres-touch {
   height: 30vh; background: #10355a; border-radius: var(--r-md); margin: 6px 0;
   touch-action: none;
@@ -466,7 +490,7 @@ body:has(#host-banner:not(.hidden)) #pres-banner { top: 42px; }
 #pres-gyro.on { background: var(--sun); color: #3A2A00; }
 .pres-bottom { display: flex; gap: 8px; align-items: stretch; }
 .pres-bottom button { min-height: 56px; }
-/* непрозрачный фон под градиентом: и реальный fallback, и замер контраста */
+/* РЅРµРїСЂРѕР·СЂР°С‡РЅС‹Р№ С„РѕРЅ РїРѕРґ РіСЂР°РґРёРµРЅС‚РѕРј: Рё СЂРµР°Р»СЊРЅС‹Р№ fallback, Рё Р·Р°РјРµСЂ РєРѕРЅС‚СЂР°СЃС‚Р° */
 .pres-bottom .big {
   flex: 1 1 auto; min-width: 0; width: auto; margin: 0; font-size: 28px;
   background-color: var(--sun-d);
@@ -478,4 +502,5 @@ body:has(#host-banner:not(.hidden)) #pres-banner { top: 42px; }
 @media (max-width: 640px) {
   .pres-bottom { gap: 6px; }
   .pres-bottom button { min-height: 64px; padding-left: 8px; padding-right: 8px; }
+
 }

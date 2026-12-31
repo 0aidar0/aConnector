@@ -450,6 +450,7 @@ export class Session {
     if (this.closed || this.recovering || !this._ever) return;
     this.recovering = true;
     this._recGive = Date.now() + 60000;
+    this._resigApplied = false;
     log('Соединение с ' + this.nick + ': переподключение… (' + reason + ')', 'warn');
     bus.emit('session-recovering', this);
     (async () => {
@@ -470,7 +471,11 @@ export class Session {
   _recovered() {
     if (!this.recovering) return;
     this.recovering = false;
-    if (this._resigPipe) { try { this._resigPipe.close(); } catch {} this._resigPipe = null; }
+    // транспорт мог и не рваться (форс-рестарт): ranswer ещё в пути —
+    // не гасим resig-pipe до применения ответа, иначе рестарт умрёт на полпути
+    if (this._resigPipe && !this._resigApplied) {
+      setTimeout(() => { if (!this.recovering) this._dropResig(); }, 4000);
+    } else this._dropResig();
     log('Соединение с ' + this.nick + ' восстановлено.');
     bus.emit('session-recovered', this);
   }
@@ -501,11 +506,22 @@ export class Session {
     this._attachResig(pipe);
     try { pipe.send({ t: 'rhi', sid: this.sid }); } catch { return; }
     if (!this.polite) this._sendRestartOffer(pipe).catch(e => console.log('[resig]', this.id, 'offer-err', e.message));
-    await this._waitConn(5000);
+    // ждём фактический рестарт (новый remote/local description), а не просто
+    // живой транспорт — иначе форс-рестарт «завершается» до применения answer
+    const t0 = Date.now();
+    while (!this.closed && this.recovering && !this._resigApplied && Date.now() - t0 < 5000)
+      await sleep(100);
+  }
+
+  _dropResig() {
+    const p = this._resigPipe;
+    this._resigPipe = null;
+    if (p) try { p.close(); } catch {}
   }
 
   _attachResig(pipe) {
     this._resigPipe = pipe;
+    this._resigApplied = false;
     const onData = async m => {
       this._resigRx = (this._resigRx || 0) + 1;
       this._lastResigT = m.t;
@@ -523,10 +539,14 @@ export class Session {
           await this.pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
           await this.pc.setLocalDescription();
           pipe.send({ t: 'ranswer', sdp: this.pc.localDescription.sdp });
+          this._resigApplied = true;
+          if (!this.recovering) this._dropResig();
         } else if (m.t === 'ranswer') {
           if (!this._fpOk(m.sdp)) return;
           if (this.pc.signalingState === 'have-local-offer')
             await this.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+          this._resigApplied = true;
+          if (!this.recovering) this._dropResig();
         } else if (m.t === 'rcand' && m.candidate) {
           try { await this.pc.addIceCandidate(m.candidate); } catch {}
         }

@@ -1341,6 +1341,18 @@ namespace aConnector.E2E
     if (ratio < need) out.push({ rule: 'contrast', sel: sel(e), info: ratio.toFixed(2) + '<' + need + ' fg=' + s.color + ' bg=' + bg.slice(0,3).join(',') + ' ' + txt(e) });
   });
 
+  // 5.5) тосты не должны пересекаться с открытой шторкой/модалом
+  const pan = [...document.querySelectorAll('.drawer-back .drawer, .modal-back .modal')].find(visNoOp);
+  if (pan) { const pr2 = pan.getBoundingClientRect();
+    document.querySelectorAll('#toasts .toast').forEach(t => {
+      const r = t.getBoundingClientRect();
+      const ox = Math.min(r.right, pr2.right) - Math.max(r.left, pr2.left);
+      const oy = Math.min(r.bottom, pr2.bottom) - Math.max(r.top, pr2.top);
+      if (r.width > 0 && ox > 2 && oy > 2)
+        out.push({ rule: 'toast-over-panel', sel: sel(t), info: txt(t) });
+    });
+  }
+
   // 6) проверка видимости секций: vis — должны быть видны, hid — должны быть скрыты
   if (expect) {
     (expect.vis || []).forEach(q => {
@@ -1377,6 +1389,11 @@ namespace aConnector.E2E
             if (view.StartsWith("room-join")) return EXPECT[4];
             if (view is "room-create") return EXPECT[5];
             if (view is "share-android") return EXPECT[6];
+            if (view.StartsWith("profile-drawer")) return (new[] { "#profile-drawer" }, new string[0]);
+            if (view.StartsWith("pres-remote")) return (new[] { "#pres-panel" }, new string[0]);
+            if (view is "pres-host-banner") return (new[] { "#pres-banner" }, new string[0]);
+            if (view is "pres-consent") return (new[] { ".modal-back .modal" }, new string[0]);
+            if (view.StartsWith("android-tiles") || view.StartsWith("mirror-")) return null;
             return null;
         }
 
@@ -1475,6 +1492,30 @@ namespace aConnector.E2E
             await Task.Delay(400);
             await View(A.Page, "toasts");
             await Task.Delay(4500);
+
+            // --- панель профиля: шторка, прокрутка до конца; тост не должен её перекрывать
+            await A.Page.EvaluateAsync("() => __p2pDebug.openDrawer()");
+            await Task.Delay(400);
+            await View(A.Page, "profile-drawer");
+            await A.Page.EvaluateAsync(@"() => { const d = document.getElementById('profile-drawer');
+                d.scrollTop = d.scrollHeight; __p2pDebug.toast('А: отключился (user)'); }");
+            await Task.Delay(300);
+            await View(A.Page, "profile-drawer-scrolled");
+            await A.Page.EvaluateAsync("() => document.getElementById('pf-close').click()");
+            await Task.Delay(300);
+
+            // --- баннер пульта на хосте + веб-модал согласия (разметка как у pres-req)
+            await A.Page.EvaluateAsync(@"() => { const b = document.getElementById('pres-banner');
+                b.classList.remove('hidden');
+                document.getElementById('pres-banner-nick').textContent = 'Телефон Павла'; }");
+            await View(A.Page, "pres-host-banner");
+            await A.Page.EvaluateAsync(@"() => { document.getElementById('pres-banner').classList.add('hidden');
+                __p2pDebug.confirmModal('<b>Телефон Павла</b> хочет управлять презентацией: ' +
+                    'только листание слайдов и указка. Мышь и клавиатура недоступны. Разрешить?', () => {}); }");
+            await Task.Delay(300);
+            await View(A.Page, "pres-consent");
+            await A.Page.EvaluateAsync("() => document.querySelector('.modal-back .no, .modal-back .yes')?.click()");
+            await Task.Delay(300);
 
             // --- комната: админ с 9 длинными никами ---
             var adm = await ProgramPc("lay-adm");
@@ -1987,14 +2028,19 @@ namespace aConnector.E2E
             Assert(cleared == "true", "точка указки автоматически скрылась через 2 с");
             await PTR.CloseAsync();
 
-            // --- layout панели пульта (тач-вьюпорты телефона)
+            // --- layout панели пульта на всех вьюпортах (с фейковыми слайдами/заметками)
             var layoutDir = Path.Combine(outDir, "layout");
             Directory.CreateDirectory(layoutDir);
             var errs = new List<(string, string)>();
-            await Check(PH.Page, "pres-panel", 412, 915, true, errs, layoutDir);
-            await Check(PH.Page, "pres-panel", 360, 740, true, errs, layoutDir);
+            foreach (var (w, h) in VIEWPORTS)
+                await Check(PH.Page, "pres-remote", w, h, true, errs, layoutDir);
+            // тачпад указки активен
+            await PH.Page.ClickAsync("#pres-pointer");
+            foreach (var (w, h) in VIEWPORTS)
+                await Check(PH.Page, "pres-remote-pointer", w, h, true, errs, layoutDir);
+            await PH.Page.ClickAsync("#pres-pointer");
             foreach (var e in errs) Console.WriteLine("  layout " + e.Item1 + ": " + e.Item2);
-            Assert(errs.Count == 0, "layout pres-panel: " + (errs.Count > 0 ? errs[0].Item1 + " " + errs[0].Item2 : ""));
+            Assert(errs.Count == 0, "layout pres-remote: " + (errs.Count > 0 ? errs[0].Item1 + " " + errs[0].Item2 : ""));
 
             // --- таймер и wakeLock
             await Wait(PH.Page, "() => window.__wl > 0", 15000);
