@@ -33,6 +33,9 @@ use tauri_plugin_dialog::DialogExt;
 #[cfg(target_os = "android")]
 static STORAGE_PLUGIN: std::sync::OnceLock<tauri::plugin::PluginHandle<tauri::Wry>> =
     std::sync::OnceLock::new();
+#[cfg(target_os = "android")]
+static SYSTEM_PLUGIN: std::sync::OnceLock<tauri::plugin::PluginHandle<tauri::Wry>> =
+    std::sync::OnceLock::new();
 
 /// Плагин «aconn-storage»: на Android регистрирует Kotlin StoragePlugin
 /// (com.aconnector.app.StoragePlugin), на остальных — пустая заглушка.
@@ -44,6 +47,23 @@ fn storage_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 let handle =
                     api.register_android_plugin("com.aconnector.app", "StoragePlugin")?;
                 let _ = STORAGE_PLUGIN.set(handle);
+            }
+            let _ = api;
+            Ok(())
+        })
+        .build()
+}
+
+/// Плагин «aconn-system»: на Android регистрирует Kotlin SystemPlugin
+/// (keepalive foreground service, battery optimization), на остальных — заглушка.
+fn system_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("aconn-system")
+        .setup(|_app, api| {
+            #[cfg(target_os = "android")]
+            {
+                let handle =
+                    api.register_android_plugin("com.aconnector.app", "SystemPlugin")?;
+                let _ = SYSTEM_PLUGIN.set(handle);
             }
             let _ = api;
             Ok(())
@@ -228,6 +248,7 @@ pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(storage_plugin())
+        .plugin(system_plugin())
         .manage(State { core: core2 })
         .invoke_handler(tauri::generate_handler![rpc, open_room])
         .setup(move |app| {
@@ -239,6 +260,15 @@ pub fn run() {
                 let h = h.clone();
                 app.state::<State>().core.set_android_storage_fn(move |cmd| {
                     h.run_mobile_plugin::<serde_json::Value>(cmd, serde_json::json!({}))
+                        .map_err(|e| e.to_string())
+                });
+            }
+
+            #[cfg(target_os = "android")]
+            if let Some(h) = SYSTEM_PLUGIN.get() {
+                let h = h.clone();
+                app.state::<State>().core.set_android_system_fn(move |cmd, args| {
+                    h.run_mobile_plugin::<serde_json::Value>(cmd, args.clone())
                         .map_err(|e| e.to_string())
                 });
             }

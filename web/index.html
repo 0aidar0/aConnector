@@ -37,6 +37,7 @@
       </div>
       <div class="id-row">
         <span class="conn-dot" id="conn-dot" title="статус"></span>
+        <span class="conn-dot" id="sig-dot" title="сигналинг"></span>
         <span class="pill id-pill">Ваш ID: <b id="my-id-start">…</b></span>
         <button id="btn-copy-id" class="icon-btn" title="Скопировать ID"><svg><use href="#i-copy"/></svg></button>
       </div>
@@ -133,6 +134,7 @@
 <div id="viewer-wrap" class="hidden">
   <div class="row">
     <b id="viewer-nick"></b>
+    <span id="viewer-recov" class="pill hidden">переподключение…</span>
     <button id="btn-fullscreen">Полный экран</button>
     <button id="btn-kbd">Клавиатура</button>
     <button id="btn-touch-mode">Режим: касание</button>
@@ -221,6 +223,11 @@
     <input id="turn-url" placeholder="turn:host:3478">
     <input id="turn-user" placeholder="логин">
     <input id="turn-pass" type="password" placeholder="пароль">
+    <h4>Сервер связи (Cloudflare Worker)</h4>
+    <input id="worker-url" placeholder="https://aconn.ваш-аккаунт.workers.dev">
+    <div id="worker-hint" class="hint hidden">В программе разрешены только адреса *.workers.dev — сигналинг и TURN через этот сервер работать не будут.</div>
+    <label><input type="checkbox" id="turn-only"> Только через TURN (проверка)</label>
+    <div class="row" id="battery-row" hidden><button id="btn-battery">Не отключать в фоне</button></div>
     <div class="row"><button id="btn-save-settings">Сохранить</button><button id="btn-close-settings">Закрыть</button></div>
   </div>
 </div>

@@ -46,6 +46,10 @@ pub struct RpcCore {
     /// Android: вызов Kotlin-плагина хранилища (Tauri PluginHandle на устройстве;
     /// в тестах — заглушка). Аргумент — имя команды плагина.
     android_storage: Mutex<Option<Box<dyn Fn(&str) -> Result<Value, String> + Send + Sync>>>,
+    /// Android: системный плагин (keepalive foreground service, battery).
+    /// Аргументы — имя команды плагина и её аргументы.
+    android_system:
+        Mutex<Option<Box<dyn Fn(&str, &Value) -> Result<Value, String> + Send + Sync>>>,
 }
 
 pub fn is_fs_op(op: &str) -> bool {
@@ -72,6 +76,7 @@ impl RpcCore {
             autostart: Mutex::new(None),
             pre_dispatch: Mutex::new(None),
             android_storage: Mutex::new(None),
+            android_system: Mutex::new(None),
         }
     }
 
@@ -104,6 +109,15 @@ impl RpcCore {
         f: F,
     ) {
         *self.android_storage.lock().unwrap() = Some(Box::new(f));
+    }
+
+    pub fn set_android_system_fn<
+        F: Fn(&str, &Value) -> Result<Value, String> + Send + Sync + 'static,
+    >(
+        &self,
+        f: F,
+    ) {
+        *self.android_system.lock().unwrap() = Some(Box::new(f));
     }
 
     pub fn dispatch(&self, op: &str, args: &Value) -> Result<Value, String> {
@@ -204,6 +218,44 @@ impl RpcCore {
                 let g = self.android_storage.lock().unwrap();
                 let f = g.as_ref().ok_or("storage plugin unavailable")?;
                 let r = f("requestAllFilesAccess")?;
+                Ok(json!({"ok": true, "result": r}))
+            }
+            "android.keepalive.set" => {
+                let on = args["on"].as_bool().unwrap_or(false);
+                let g = self.android_system.lock().unwrap();
+                match g.as_ref() {
+                    Some(f) => {
+                        f("keepaliveSet", &json!({"on": on}))?;
+                        Ok(json!({"ok": true, "on": on}))
+                    }
+                    None => Ok(json!({"ok": false, "on": false})),
+                }
+            }
+            "android.keepalive.status" => {
+                let g = self.android_system.lock().unwrap();
+                let on = g
+                    .as_ref()
+                    .and_then(|f| f("keepaliveStatus", &json!({})).ok())
+                    .and_then(|v| v["on"].as_bool())
+                    .unwrap_or(false);
+                Ok(json!({"platform": self.fs.platform().name(), "on": on}))
+            }
+            "android.battery.status" => {
+                let g = self.android_system.lock().unwrap();
+                let ignoring = g
+                    .as_ref()
+                    .and_then(|f| f("batteryStatus", &json!({})).ok())
+                    .and_then(|v| v["ignoring"].as_bool())
+                    .unwrap_or(false);
+                Ok(json!({"platform": self.fs.platform().name(), "ignoring": ignoring}))
+            }
+            "android.battery.request" => {
+                if self.fs.platform() != crate::fs::Platform::Android {
+                    return Err("not android".into());
+                }
+                let g = self.android_system.lock().unwrap();
+                let f = g.as_ref().ok_or("system plugin unavailable")?;
+                let r = f("batteryRequest", &json!({}))?;
                 Ok(json!({"ok": true, "result": r}))
             }
             _ => Err(format!("unknown op: {}", op)),

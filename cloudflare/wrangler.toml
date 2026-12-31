@@ -1,0 +1,15 @@
+name = "aconnector"
+main = "worker.js"
+compatibility_date = "2025-01-01"
+
+[durable_objects]
+bindings = [{ name = "RELAY", class_name = "Relay" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Relay"]
+
+[vars]
+ALLOWED_ORIGINS = "https://0aidar0.github.io,tauri://localhost,http://tauri.localhost,https://tauri.localhost"
+
+# Секреты (не в файле!): wrangler secret put TURN_KEY_ID и TURN_KEY_API_TOKEN

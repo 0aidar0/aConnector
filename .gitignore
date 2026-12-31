@@ -22,3 +22,6 @@ gen/android/.gradle/
 gen/android/local.properties
 gen/android/**/jniLibs/
 *.zip
+
+cloudflare/.wrangler/
+cloudflare/wrangler-dev.log

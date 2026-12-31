@@ -26,6 +26,19 @@ namespace aConnector.E2E
 
         private sealed class Client { public string Id; public WebSocket Ws; }
         private readonly ConcurrentDictionary<string, Client> _clients = new ConcurrentDictionary<string, Client>();
+        private readonly ConcurrentDictionary<WebSocket, byte> _live = new ConcurrentDictionary<WebSocket, byte>();
+        private volatile bool _signalOn = true;
+
+        // тестовый рубильник: /signalctl?on=0 рвёт все сокеты и отдаёт 503
+        private void SignalCtl(HttpContext ctx)
+        {
+            bool on = ctx.Request.Query["on"] != "0";
+            _signalOn = on;
+            if (!on)
+                foreach (var w in _live.Keys.ToArray())
+                    try { w.Abort(); } catch { }
+            ctx.Response.StatusCode = 204;
+        }
 
         public async Task Start(string webDir)
         {
@@ -41,6 +54,7 @@ namespace aConnector.E2E
             });
             _app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(webDir) });
             _app.Map("/signal", Signal);
+            _app.Map("/signalctl", SignalCtl);
             await _app.StartAsync();
             var uri = new Uri(_app.Urls.First());
             Port = uri.Port;
@@ -49,7 +63,9 @@ namespace aConnector.E2E
         private async Task Signal(HttpContext ctx)
         {
             if (!ctx.WebSockets.IsWebSocketRequest) { ctx.Response.StatusCode = 400; return; }
+            if (!_signalOn) { ctx.Response.StatusCode = 503; return; }
             var ws = await ctx.WebSockets.AcceptWebSocketAsync();
+            _live.TryAdd(ws, 0);
             var self = new Client { Ws = ws };
             var buf = new byte[64 * 1024];
             var ms = new System.IO.MemoryStream();
@@ -110,6 +126,7 @@ namespace aConnector.E2E
             }
             catch { }
         done:
+            _live.TryRemove(ws, out _);
             if (self.Id != null) _clients.TryRemove(self.Id, out _);
             try { ws.Dispose(); } catch { }
         }

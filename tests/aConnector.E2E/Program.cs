@@ -68,6 +68,8 @@ namespace aConnector.E2E
                 ("clipboard", S4_Clipboard), ("control", S5_Control), ("admin-room", S6_AdminRoom),
                 ("lite", S7_Lite), ("speed", S8_Speed), ("reconnect", S9_Reconnect),
                 ("quic", S10_Quic), ("layout", S11_Layout), ("android", S12_Android),
+                ("recovery", S13_IceRecovery), ("sigdrop", S14_SigDrop), ("icecfg", S15_IceCfg),
+                ("lanes-relay", S16_LanesRelay), ("autorejoin", S17_AutoRejoin),
             };
             foreach (var (name, fn) in scenarios)
             {
@@ -1626,6 +1628,264 @@ namespace aConnector.E2E
         }
 
         // ---------- отчёт ----------
+        // ---------- S13: восстановление ICE (рестарт через сервер сигналинга) ----------
+        static async Task S13_IceRecovery()
+        {
+            var A = await ProgramPc("A"); var B = await ProgramPc("B");
+            await EnterFriends(A); await EnterFriends(B);
+            var bid = await MyId(B);
+            await A.Page.FillAsync("#f-add-id", bid); await A.Page.ClickAsync("#btn-f-add");
+            await B.Page.WaitForSelectorAsync(".modal .yes"); await B.Page.ClickAsync(".modal .yes");
+            await WaitConn(A); await WaitConn(B);
+            await RecoveryCheck(A.Page, B.Page, A.Page, "friend");
+            await A.Ctx.CloseAsync(); await B.Ctx.CloseAsync();
+
+            // комната: админ + пользователь
+            var adm = await ProgramPc("adm");
+            await GotoRoom(adm, "&mode=admin");
+            await FillNick(adm);
+            await adm.Page.FillAsync("#room-pass-start", "pw1");
+            await adm.Page.ClickAsync("#btn-be-admin");
+            await adm.Page.WaitForFunctionAsync("() => __p2pDebug.state.roomCode", null, new() { Timeout = T(15000) });
+            var code = (await Eval(adm.Page, "() => __p2pDebug.state.roomCode")).Trim('"');
+            var u = await LitePc("usr");
+            await GotoRoom(u, "&mode=join&room=" + code);
+            await FillNick(u);
+            await u.Page.FillAsync("#join-pass", "pw1");
+            await u.Page.ClickAsync("#btn-be-user");
+            await WaitConn(adm); await WaitConn(u);
+            // админ не принимает файлы (handleFsCtrl выключен для role=admin) —
+            // передаём adm→usr, восстановление форсируем на сессии пользователя.
+            await RecoveryCheck(adm.Page, u.Page, u.Page, "room");
+            await u.Ctx.CloseAsync(); await adm.Ctx.CloseAsync();
+        }
+
+        // в sender идёт передача 20 МБ; на нём же форсируем восстановление:
+        // signal-канал помечен недоступным → рестарт обязан идти через сервер сигналинга.
+        static async Task RecoveryCheck(IPage sender, IPage receiver, IPage trigger, string tag)
+        {
+            await receiver.EvaluateAsync(@"() => { window.__infile=0; window.__frames=0; window.__other=0;
+                __p2pDebug.bus.on('incoming-file',()=>window.__infile++);
+                __p2pDebug.bus.on('frame',()=>window.__frames++);
+                __p2pDebug.bus.on('frame-other',()=>window.__other++);
+            }");
+            await sender.EvaluateAsync("tag => {\n" +
+                "  const s = [...__p2pDebug.state.sessions.values()].find(x=>x.connected);\n" +
+                "  const b = new Uint8Array(20*1024*1024); for(let i=0;i<b.length;i+=65536) crypto.getRandomValues(b.subarray(i,i+65536));\n" +
+                "  window.__sha = crypto.subtle.digest('SHA-256', b).then(h=>[...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join(''));\n" +
+                "  window.__sendP = __p2pDebug.sendFileToPeer(s, 'recover-' + tag + '.bin', b).then(()=>'ok').catch(e=>'err:'+e.message);\n" +
+                "}", tag);
+            await Task.Delay(400);
+            await trigger.EvaluateAsync(@"() => {
+                const s = [...__p2pDebug.state.sessions.values()].find(x=>x.connected);
+                window.__sid0 = s.sid;
+                window.__ufrag0 = (s.pc.remoteDescription.sdp.match(/a=ice-ufrag:(\S+)/)||[])[1];
+                Object.defineProperty(s,'signalReady',{get:()=>false,configurable:true});
+                s._startRecovery('test');
+            }");
+            try { await Wait(trigger, "() => { const s=[...__p2pDebug.state.sessions.values()].find(x=>x.connected); return s && !s.recovering; }", 90000); }
+            catch
+            {
+                var diag = await Eval(trigger, @"() => { const s=[...__p2pDebug.state.sessions.values()][0]; return s ? JSON.stringify({rec:s.recovering, resig:s._usedResignal, rx:s._resigRx, lastT:s._lastResigT, sig:s.pc.signalingState, ice:s.pc.iceConnectionState, conn:s.pc.connectionState, pipe:!!s._resigPipe}) : 'no-sess'; }");
+                Console.WriteLine("RECDIAG trigger: " + diag);
+                var diag2 = await Eval(receiver, @"() => { const s=[...__p2pDebug.state.sessions.values()][0]; return s ? JSON.stringify({rec:s.recovering, resig:s._usedResignal, rx:s._resigRx, lastT:s._lastResigT, sig:s.pc.signalingState, ice:s.pc.iceConnectionState, conn:s.pc.connectionState, pipe:!!s._resigPipe}) : 'no-sess'; }");
+                Console.WriteLine("RECDIAG receiver: " + diag2);
+                throw;
+            }
+            var chk = await Eval(trigger, @"() => { const s=[...__p2pDebug.state.sessions.values()].find(x=>x.sid===window.__sid0);
+                if (!s || !s.pc.remoteDescription) return '{}';
+                const u=(s.pc.remoteDescription.sdp.match(/a=ice-ufrag:(\S+)/)||[])[1];
+                return JSON.stringify({same:true, resig:s._usedResignal===true, ufrag:u!==window.__ufrag0}); }");
+            Assert(chk.Contains("\"same\":true"), tag + ": тот же объект Session (без session-closed)");
+            Assert(chk.Contains("\"resig\":true"), tag + ": рестарт прошёл через сервер сигналинга");
+            Assert(chk.Contains("\"ufrag\":true"), tag + ": ufrag сменился (настоящий ICE restart)");
+            try { await Wait(receiver, "() => __p2pDebug.receivedFiles.some(f=>f.name.startsWith('recover-'))", 120000); }
+            catch
+            {
+                var sp = await sender.EvaluateAsync<string>("() => window.__sendP").ContinueWith(t => t.IsFaulted ? "n/a" : t.Result);
+                Console.WriteLine("RECDIAG sendP: " + sp);
+                var rf = await Eval(receiver, "() => JSON.stringify(__p2pDebug.receivedFiles.map(f=>f.name))");
+                Console.WriteLine("RECDIAG receivedFiles: " + rf);
+                var inf = await Eval(receiver, "() => JSON.stringify({infile:window.__infile, frames:window.__frames, other:window.__other})");
+                Console.WriteLine("RECDIAG receiver-counters: " + inf);
+                var ltx = await Eval(sender, "() => JSON.stringify([...__p2pDebug.state.sessions.values()].map(s=>({conn:s.connected, lanes:s.laneStats(), dcOpen:s.ch.ctrl&&s.ch.ctrl.readyState})))");
+                Console.WriteLine("RECDIAG sender-lanes: " + ltx);
+                var lrx = await Eval(receiver, "() => JSON.stringify([...__p2pDebug.state.sessions.values()].map(s=>({conn:s.connected, lanes:s.laneStats(), dcOpen:s.ch.ctrl&&s.ch.ctrl.readyState})))");
+                Console.WriteLine("RECDIAG receiver-lanes: " + lrx);
+                throw;
+            }
+            var sent = await sender.EvaluateAsync<string>("() => window.__sendP");
+            Assert(sent.Trim('"') == "ok", tag + ": отправка завершилась: " + sent);
+            var shaA = await sender.EvaluateAsync<string>("() => window.__sha");
+            var shaB = await receiver.EvaluateAsync<string>(@"async () => {
+                const f = __p2pDebug.receivedFiles.find(f=>f.name.startsWith('recover-'));
+                const buf = await f.blob.arrayBuffer();
+                const h = await crypto.subtle.digest('SHA-256', buf);
+                return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('');
+            }");
+            Assert(shaA.Trim('"') == shaB.Trim('"'), tag + ": SHA-256 переданного файла");
+        }
+
+        // ---------- S14: падение ws-релея — перерегистрация, сессии живы ----------
+        static async Task S14_SigDrop()
+        {
+            var A = await ProgramPc("A"); var B = await ProgramPc("B");
+            await EnterFriends(A); await EnterFriends(B);
+            var bid = await MyId(B);
+            await A.Page.FillAsync("#f-add-id", bid); await A.Page.ClickAsync("#btn-f-add");
+            await B.Page.WaitForSelectorAsync(".modal .yes"); await B.Page.ClickAsync(".modal .yes");
+            await WaitConn(A); await WaitConn(B);
+
+            using (var http = new System.Net.Http.HttpClient())
+                await http.GetAsync(host.BaseUrl + "/signalctl?on=0");
+            await Wait(A.Page, "() => __p2pDebug.state.signalState !== 'online'", 15000);
+            Assert(int.Parse((await Eval(A.Page, "() => [...__p2pDebug.state.sessions.values()].filter(s=>s.connected).length")).Trim('"')) >= 1,
+                "сессия пережила обрыв сигналинга");
+
+            using (var http2 = new System.Net.Http.HttpClient())
+                await http2.GetAsync(host.BaseUrl + "/signalctl?on=1");
+            await Wait(A.Page, "() => __p2pDebug.state.signalState === 'online'", 90000);
+            await Wait(B.Page, "() => __p2pDebug.state.signalState === 'online'", 90000);
+            await Task.Delay(1500);
+            Assert(int.Parse((await Eval(A.Page, "() => [...__p2pDebug.state.sessions.values()].filter(s=>s.connected).length")).Trim('"')) >= 1,
+                "сессия жива после рестарта релея");
+
+            // новое соединение после рестарта: третий друг
+            var C = await ProgramPc("C");
+            await EnterFriends(C);
+            var cid = await MyId(C);
+            await A.Page.FillAsync("#f-add-id", cid); await A.Page.ClickAsync("#btn-f-add");
+            await C.Page.WaitForSelectorAsync(".modal .yes"); await C.Page.ClickAsync(".modal .yes");
+            await WaitConn(C);
+            await A.Ctx.CloseAsync(); await B.Ctx.CloseAsync(); await C.Ctx.CloseAsync();
+        }
+
+        // ---------- S15: ICE-конфиг через /ice + CSP ----------
+        static async Task S15_IceCfg()
+        {
+            // статика: CSP приложения обязан включать *.workers.dev
+            var confPath = Path.Combine(webDir, "..", "app", "src-tauri", "tauri.conf.json");
+            var csp = JsonDocument.Parse(File.ReadAllText(confPath)).RootElement
+                .GetProperty("app").GetProperty("security").GetProperty("csp").GetString();
+            Assert(csp.Contains("https://*.workers.dev"), "CSP: нет https://*.workers.dev");
+            Assert(csp.Contains("wss://*.workers.dev"), "CSP: нет wss://*.workers.dev");
+
+            // контекст 1: fake /ice отдаёт TURN, затем новый TURN при refresh
+            var A = await NewPc("program", "A");
+            int calls = 0;
+            await A.Ctx.RouteAsync("**/ice", async route =>
+            {
+                calls++;
+                var body = calls == 1
+                    ? "{\"iceServers\":[{\"urls\":\"turn:fake1.example.com:3478\",\"username\":\"u\",\"credential\":\"p\"}],\"ttl\":3600}"
+                    : "{\"iceServers\":[{\"urls\":\"turn:fake2.example.com:3478\",\"username\":\"u2\",\"credential\":\"p2\"}],\"ttl\":3600}";
+                await route.FulfillAsync(new RouteFulfillOptions { Status = 200, ContentType = "application/json", Body = body });
+            });
+            await A.Ctx.AddInitScriptAsync("localStorage.setItem('worker-url','https://aconn.test.workers.dev')");
+            await Goto(A);
+            await Wait(A.Page, "() => window.__p2pDebug", 20000);
+            var c1 = await Eval(A.Page, "() => JSON.stringify(__p2pDebug.iceConfig().iceServers)");
+            Assert(c1.Contains("fake1.example.com"), "iceConfig: TURN из /ice подхвачен");
+
+            // refresh → новые креды + setConfiguration на «живом» pc
+            await A.Page.EvaluateAsync(@"() => {
+                const fakePc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:x' }] });
+                window.__fakeSess = { pc: fakePc, lanes: [], closed: false };
+                __p2pDebug.state.sessions.set(9999, window.__fakeSess);
+            }");
+            await A.Page.EvaluateAsync("() => __p2pDebug.refreshIce()");
+            await Task.Delay(1500);
+            var c2 = await Eval(A.Page, "() => JSON.stringify(__p2pDebug.iceConfig().iceServers)");
+            Assert(c2.Contains("fake2.example.com"), "iceConfig: refresh обновил креды");
+            var pc2 = await Eval(A.Page, "() => JSON.stringify(__p2pDebug.state.sessions.get(9999).pc.getConfiguration().iceServers)");
+            Assert(pc2.Contains("fake2.example.com"), "setConfiguration применён на живом pc");
+            await A.Ctx.CloseAsync();
+
+            // контекст 2: /ice отвечает 500 → фолбэк на STUN-дефолты, без падений
+            var D = await NewPc("program", "D");
+            await D.Ctx.RouteAsync("**/ice", route => route.FulfillAsync(new RouteFulfillOptions { Status = 500 }));
+            await D.Ctx.AddInitScriptAsync("localStorage.setItem('worker-url','https://aconn.test.workers.dev')");
+            await Goto(D);
+            await Wait(D.Page, "() => window.__p2pDebug", 20000);
+            var c3 = await Eval(D.Page, "() => JSON.stringify(__p2pDebug.iceConfig().iceServers)");
+            Assert(c3.Contains("stun:") && !c3.Contains("fake"), "iceConfig: 500 -> фолбэк на STUN");
+            Assert((await Eval(D.Page, "() => __p2pDebug.state.myId ? 'ok' : 'no'")).Trim('"') == "ok", "страница работает после 500 /ice");
+            await D.Ctx.CloseAsync();
+        }
+
+        // ---------- S16: relay-путь → без доп. полос ----------
+        static async Task S16_LanesRelay()
+        {
+            var A = await ProgramPc("A"); var B = await ProgramPc("B");
+            await EnterFriends(A); await EnterFriends(B);
+            var bid = await MyId(B);
+            await A.Page.FillAsync("#f-add-id", bid); await A.Page.ClickAsync("#btn-f-add");
+            await B.Page.WaitForSelectorAsync(".modal .yes"); await B.Page.ClickAsync(".modal .yes");
+            await WaitConn(A); await WaitConn(B);
+
+            // просим 4 полосы и прогоняем гейт: прямой путь → доп. pc созданы
+            var n1 = await Eval(A.Page, @"async () => {
+                __p2pDebug.state.settings.lanes = 4;
+                const s = [...__p2pDebug.state.sessions.values()].find(x=>x.connected);
+                s.path = 'прямой↔прямой';
+                s._laneGate();
+                await new Promise(r=>setTimeout(r,3000));
+                return s.lanes.length;
+            }");
+            Assert(int.Parse(n1.Trim('"')) > 1, "прямой путь: доп. полосы созданы");
+
+            // путь стал relay → доп. полосы закрыты штатно
+            var n2 = await Eval(A.Page, @"() => {
+                const s = [...__p2pDebug.state.sessions.values()].find(x=>x.connected);
+                s.path = 'TURN↔TURN';
+                s._laneGate();
+                return s.lanes.filter(l=>!l.dead && l.pc!==s.pc).length;
+            }");
+            Assert(n2.Trim('"') == "0", "relay-путь: доп. полосы закрыты");
+            await A.Ctx.CloseAsync(); await B.Ctx.CloseAsync();
+        }
+
+        // ---------- S17: финальный разрыв → автопереподключение ----------
+        static async Task S17_AutoRejoin()
+        {
+            // друг: close → авто-реконнект по backoff
+            var A = await ProgramPc("A"); var B = await ProgramPc("B");
+            await EnterFriends(A); await EnterFriends(B);
+            var bid = await MyId(B);
+            await A.Page.FillAsync("#f-add-id", bid); await A.Page.ClickAsync("#btn-f-add");
+            await B.Page.WaitForSelectorAsync(".modal .yes"); await B.Page.ClickAsync(".modal .yes");
+            await WaitConn(A); await WaitConn(B);
+            var sid0 = await Eval(A.Page, "() => [...__p2pDebug.state.sessions.values()][0].sid");
+            await A.Page.EvaluateAsync("() => [...__p2pDebug.state.sessions.values()].forEach(s=>s.close('test'))");
+            // B сначала доиграет восстановление (до 60 с), потом реконнект по backoff
+            await Wait(A.Page, "() => [...__p2pDebug.state.sessions.values()].some(s=>s.connected)", 110000);
+            await Wait(B.Page, "() => [...__p2pDebug.state.sessions.values()].some(s=>s.connected)", 110000);
+            var sid1 = await Eval(A.Page, "() => [...__p2pDebug.state.sessions.values()].find(s=>s.connected).sid");
+            Assert(sid0.Trim('"') != sid1.Trim('"'), "друг переподключился новой сессией");
+            await A.Ctx.CloseAsync(); await B.Ctx.CloseAsync();
+
+            // комната: у пользователя обрыв → авто-перевход с паролем из памяти
+            var adm = await ProgramPc("adm");
+            await GotoRoom(adm, "&mode=admin");
+            await FillNick(adm);
+            await adm.Page.FillAsync("#room-pass-start", "pw1");
+            await adm.Page.ClickAsync("#btn-be-admin");
+            await adm.Page.WaitForFunctionAsync("() => __p2pDebug.state.roomCode", null, new() { Timeout = T(15000) });
+            var code = (await Eval(adm.Page, "() => __p2pDebug.state.roomCode")).Trim('"');
+            var u = await LitePc("usr");
+            await GotoRoom(u, "&mode=join&room=" + code);
+            await FillNick(u);
+            await u.Page.FillAsync("#join-pass", "pw1");
+            await u.Page.ClickAsync("#btn-be-user");
+            await WaitConn(adm); await WaitConn(u);
+            await u.Page.EvaluateAsync("() => [...__p2pDebug.state.sessions.values()].forEach(s=>s.close('test'))");
+            await Wait(u.Page, "() => [...__p2pDebug.state.sessions.values()].some(s=>s.connected)", 60000);
+            await Wait(adm.Page, "() => [...__p2pDebug.state.sessions.values()].some(s=>s.connected)", 60000);
+            var txt = await Eval(u.Page, "() => document.getElementById('u-conn').textContent");
+            Assert(txt.Contains("Подключено"), "пользователь вернулся в комнату: " + txt);
+            await u.Ctx.CloseAsync(); await adm.Ctx.CloseAsync();
+        }
+
         static void WriteReport()
         {
             var sb = new StringBuilder();

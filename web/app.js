@@ -2,7 +2,8 @@
 // Общая разводка сообщений, сессии, виджеты — один модуль на обе страницы.
 import { bus, state, log, el, esc, fmtSize, detectDevice, isLite, downloadUrl, startParticles, toast } from './common.js';
 import { isWebview, isTauri, nativeKind, nativeAvailable, connectHelper, nativePing, callNative, ensureBackend, onNative, openRoom, goHome, indexUrl } from './native.js';
-import { Session } from './rtc.js';
+import { Session, nudgeSessions } from './rtc.js';
+import { initIce, refreshIce, workerUrl, iceConfig } from './ice.js';
 import { createRoom, joinRoom, manualOffer, manualAcceptAnswer, manualAnswer, destroySignaling, backendKind } from './signal.js';
 import { initRemote, requestView, requestControl, adminStop, stopScreenAndControl, confirmModal } from './remote.js';
 import { initClip, sendMyClip, requestClip, setAutoSync, isAutoSync, getLocalClip } from './clip.js';
@@ -79,6 +80,7 @@ bus.on('session-connected', sess => {
   }
   renderUsers(); renderClipUsers(); renderConvs(); renderPanels();
   if (sess.caps && sess.caps.quic) tryQuic(sess);
+  keepAlive();
 });
 bus.on('transport', sess => {
   if (fileShareActive()) authorizeSess(sess, true);
@@ -96,6 +98,8 @@ bus.on('session-closed', (sess, reason) => {
   state.sessions.delete(sess.id);
   if (state.role === 'user' && el('u-conn')) { el('u-conn').textContent = 'Отключено'; el('u-conn').className = 'pill red'; }
   renderUsers(); renderPanels(); renderClipUsers(); renderConvs();
+  keepAlive();
+  scheduleRejoin(sess);
 });
 bus.on('session-stats', () => { renderUsers(); });
 bus.on('session-ping', renderUsers);
@@ -116,12 +120,29 @@ bus.on('room-open', code => {
 bus.on('room-error', e => log('Комната: ' + e.message, 'err'));
 bus.on('peer-error', e => log('PeerJS: ' + e.type, 'warn'));
 bus.on('connect-fail', id => log('Не удалось подключиться к ' + id, 'warn'));
+bus.on('signal-state', s => {
+  const d = el('sig-dot');
+  if (d) {
+    d.className = 'conn-dot' + (s === 'online' ? ' on' : s === 'connecting' ? ' warn' : '');
+    d.title = 'сигналинг: ' + s;
+  }
+});
+bus.on('session-recovering', sess => {
+  if (state.role === 'user' && el('u-conn')) { el('u-conn').textContent = 'Переподключение…'; el('u-conn').className = 'pill'; }
+  renderUsers();
+});
+bus.on('session-recovered', sess => {
+  if (state.role === 'user' && el('u-conn')) { el('u-conn').textContent = 'Подключено'; el('u-conn').className = 'pill green'; }
+  toast(sess.nick + ': соединение восстановлено');
+  renderUsers();
+});
 
 function dispatchCtrl(sess, m) {
   switch (m.t) {
     case 'hello': {
       sess.nick = m.nick || sess.nick;
       sess.caps = m.caps || {};
+      if (m.sid) sess.peerSid = m.sid;
       if (m.myId) sess.peerKey = m.myId;
       renderUsers(); renderPanels(); renderClipUsers(); renderConvs(); renderFriends();
       if (sess.mode === 'friend' && m.myId) verifyFriend(sess, m);
@@ -350,8 +371,15 @@ if (el('btn-android-storage')) el('btn-android-storage').onclick = () => {
   callNative('android.storage.request').catch(e => log('Настройки: ' + e.message, 'warn'));
 };
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') refreshAndroidStorage();
+  if (document.visibilityState === 'hidden') { state._hiddenAt = Date.now(); return; }
+  refreshAndroidStorage();
+  // долго были в фоне — таймеры могли замереть: подталкиваем живые сессии
+  if (state._hiddenAt && Date.now() - state._hiddenAt > 10000) nudgeSessions();
+  state._hiddenAt = 0;
 });
+window.addEventListener('online', () => nudgeSessions());
+if (navigator.connection && navigator.connection.addEventListener)
+  navigator.connection.addEventListener('change', () => nudgeSessions());
 bus.on('platform', applyPlatformUi);
 
 function announceCaps() {
@@ -380,6 +408,7 @@ if (dropOv) {
 // =========================================================================
 async function bootHome() {
   bindNick('nick');
+  await initIce();
   ensureId().then(id => {
     if (el('my-id-start')) el('my-id-start').textContent = id.slice(0,3)+' '+id.slice(3,6)+' '+id.slice(6);
   });
@@ -422,6 +451,9 @@ async function bootHome() {
     localStorage.setItem('turn-url', el('turn-url').value.trim());
     localStorage.setItem('turn-user', el('turn-user').value.trim());
     localStorage.setItem('turn-pass', el('turn-pass').value);
+    localStorage.setItem('worker-url', el('worker-url').value.trim());
+    localStorage.setItem('turn-only', el('turn-only').checked ? '1' : '0');
+    refreshIce(); // новые креды + setConfiguration на живых pc
     if (nativeAvailable()) {
       try {
         const r = await callNative('app.autostart.set', { enabled: el('set-autostart').checked });
@@ -464,10 +496,35 @@ function openSettings() {
   el('set-lanes').value = state.settings.lanes;
   el('turn-url').value = localStorage.getItem('turn-url') || '';
   el('turn-user').value = localStorage.getItem('turn-user') || '';
+  el('worker-url').value = localStorage.getItem('worker-url') || '';
+  el('turn-only').checked = localStorage.getItem('turn-only') === '1';
+  updateWorkerHint();
+  if (state.platform === 'android' && nativeAvailable()) {
+    el('battery-row').hidden = false;
+    callNative('android.battery.status').then(r => {
+      el('battery-row').hidden = !!r.ignoring;
+    }).catch(() => {});
+  }
   el('set-autostart-row').classList.toggle('hidden', !nativeAvailable() || state.platform === 'android');
   if (nativeAvailable()) callNative('app.autostart.get').then(r => { el('set-autostart').checked = !!r.enabled; }).catch(() => {});
   el('settings-modal').classList.remove('hidden');
 }
+
+// в Tauri CSP разрешён только *.workers.dev — честно предупреждаем
+function updateWorkerHint() {
+  const hint = el('worker-hint');
+  if (!hint) return;
+  const w = (el('worker-url').value || localStorage.getItem('worker-url') || '').trim();
+  let bad = false;
+  if (w && isTauri()) {
+    try { bad = !/(^|\.)workers\.dev$/i.test(new URL(w).host); } catch { bad = true; }
+  }
+  hint.classList.toggle('hidden', !bad);
+}
+if (el('worker-url')) el('worker-url').addEventListener('input', updateWorkerHint);
+if (el('btn-battery')) el('btn-battery').onclick = () => {
+  callNative('android.battery.request').catch(e => log('Батарея: ' + e.message, 'warn'));
+};
 
 // =========================================================================
 // ОКНО КОМНАТЫ
@@ -475,6 +532,7 @@ function openSettings() {
 async function bootRoom() {
   const mode = qs.get('mode') || (qs.get('room') ? 'join' : 'admin');
   bindNick('nick'); bindNick('nick-join');
+  await initIce();
   if (el('join-code') && qs.get('room')) el('join-code').value = qs.get('room').toUpperCase().slice(0, 6);
   if (el('join-code')) el('join-code').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase(); });
 
@@ -538,6 +596,8 @@ async function bootRoom() {
   if (el('btn-leave-admin')) el('btn-leave-admin').onclick = goHome;
   if (el('btn-clear-log')) el('btn-clear-log').onclick = () => { el('log').innerHTML = ''; };
   if (el('btn-disconnect')) el('btn-disconnect').onclick = () => {
+    state.roomRejoin = null;
+    cancelRejoin();
     for (const s of state.sessions.values()) s.close('user');
     destroySignaling();
     goHome();
@@ -565,11 +625,59 @@ async function bootRoom() {
   if (el('btn-u-copy')) el('btn-u-copy').onclick = () => navigator.clipboard.writeText(el('u-manual-out').value);
 }
 
+// Android: держать процесс на связи, пока есть хоть одно живое соединение
+function keepAlive() {
+  if (state.platform !== 'android' || !nativeAvailable()) return;
+  const any = [...state.sessions.values()].some(s => s.connected);
+  callNative('android.keepalive.set', { on: any }).catch(() => {});
+}
+
+// ---------- пользователь: авто-перевход в комнату ----------
+// код + пароль только в памяти; backoff до 20 с, с кнопкой отмены
+let rejoinT = null, rejoinN = 0;
+function scheduleRejoin(sess) {
+  if (state.role !== 'user' || sess.mode !== 'room' || !state.roomRejoin || rejoinT) return;
+  if (rejoinT === 'cancelled') return;
+  rejoinN++;
+  const wait = Math.min(1000 * Math.pow(2, rejoinN - 1), 20000);
+  if (el('u-conn')) { el('u-conn').textContent = 'Повторное подключение к комнате…'; el('u-conn').className = 'pill'; }
+  if (el('btn-cancel-rejoin')) el('btn-cancel-rejoin').classList.remove('hidden');
+  rejoinT = setTimeout(async () => {
+    rejoinT = null;
+    if (state.role !== 'user' || !state.roomRejoin) return;
+    try {
+      const s = await joinRoom(state.roomRejoin.code, state.roomRejoin.pass);
+      addSession(s);
+      cancelRejoin();
+      if (el('u-conn')) { el('u-conn').textContent = 'Подключено'; el('u-conn').className = 'pill green'; }
+    } catch (e) {
+      log('Перевход в комнату: ' + e.message, 'warn');
+      rejoinT = null;
+      scheduleRejoin({ mode: 'room' });
+    }
+  }, wait);
+}
+function cancelRejoin() {
+  rejoinN = 0;
+  if (rejoinT && rejoinT !== 'cancelled') clearTimeout(rejoinT);
+  rejoinT = null;
+  if (el('btn-cancel-rejoin')) el('btn-cancel-rejoin').classList.add('hidden');
+}
+if (el('btn-cancel-rejoin')) el('btn-cancel-rejoin').onclick = () => {
+  state.roomRejoin = null;
+  rejoinT = 'cancelled';
+  setTimeout(() => { rejoinT = null; }, 0);
+  cancelRejoin();
+  if (el('u-conn')) { el('u-conn').textContent = 'Отключено'; el('u-conn').className = 'pill red'; }
+};
+
 async function joinByCode(code, pass) {
   el('u-conn').textContent = 'Подключение…';
   try {
     const sess = await joinRoom(code, pass);
     addSession(sess);
+    state.roomRejoin = { code, pass };
+    cancelRejoin();
     el('u-conn').textContent = 'Подключение к администратору…';
   } catch (e) {
     el('u-conn').textContent = 'Ошибка: ' + e.message;
@@ -588,7 +696,8 @@ startParticles();
 if (PAGE === 'home') bootHome(); else bootRoom();
 if (qs.get('debug') === '1') {
   window.__p2pDebug = { useMemoryProvider, state, bus, callNative, sendFileToPeer,
+  initIce, refreshIce, iceConfig, nudgeSessions,
     openChatFor, readRemote, writeRemote, requestView, requestControl, sendMyClip,
-    addFriendById, connectFriends, joinByCode, configureShare, toast, openRoom };
+    addFriendById, connectFriends, joinByCode, configureShare, toast, openRoom, receivedFiles };
   log('DEBUG режим включён.');
 }

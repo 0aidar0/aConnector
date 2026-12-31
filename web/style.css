@@ -141,6 +141,7 @@ progress::-moz-progress-bar { background: linear-gradient(90deg, var(--sun-d), v
 .id-pill b { font-variant-numeric: tabular-nums; letter-spacing: .5px; }
 .conn-dot { width: 10px; height: 10px; border-radius: 50%; background: #8FA9BC; flex: 0 0 auto; }
 .conn-dot.on { background: var(--ok); animation: pill-pulse 2.4s infinite; }
+.conn-dot.warn { background: #D99A2B; }
 .nick-row { display: flex; align-items: center; gap: 10px; flex: 0 0 100%; padding-top: 10px; margin-top: 6px; border-top: 1px solid rgba(22,51,74,.12); }
 .nick-row label { font-size: 13px; font-weight: 600; color: var(--ink-soft); white-space: nowrap; }
 .nick-row .nick-inp { flex: 1 1 auto; min-width: 0; max-width: 340px; margin: 0; }

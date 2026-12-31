@@ -42,6 +42,17 @@ export function initRemote() {
     renderGrid();
     if (controllingNick === sess.nick) stopControlled('Соединение разорвано.');
   });
+  bus.on('session-recovering', sess => {
+    if (focusedSess === sess) { const p = el('viewer-recov'); if (p) p.classList.remove('hidden'); }
+    // безопасность: если восстановление затянулось >5 с — снимаем управление
+    if (armed && controllingNick === sess.nick) setTimeout(() => {
+      if (armed && sess.recovering && !sess.closed)
+        stopControlled('Переподключение — управление отключено для безопасности. Запросите заново.');
+    }, 5000);
+  });
+  bus.on('session-recovered', sess => {
+    if (focusedSess === sess) { const p = el('viewer-recov'); if (p) p.classList.add('hidden'); }
+  });
   onNative('disarmed', d => {
     armed = false;
     stopControlled(d && d.reason === 'hotkey' ? 'Экстренная остановка (Ctrl+Alt+End).' : 'Управление отключено.');

@@ -39,6 +39,12 @@ async function registerSelf() {
 // ---------- входящие ----------
 function onIncoming(conn) {
   const meta = conn.meta || {};
+  if (meta.kind === 'frestart') {
+    // рестарт через сигналинг: маршрутизация по sid моей сессии у них
+    const sess = [...state.sessions.values()].find(s => s.peerSid === meta.sid && !s.closed);
+    if (sess) sess.acceptResignal(conn); else try { conn.close(); } catch {}
+    return;
+  }
   if (meta.kind === 'freq') {
     // запрос в друзья
     const nick = meta.nick || '???';
@@ -57,6 +63,7 @@ function onIncoming(conn) {
 async function answerFriend(conn) {
   const s = new Session(true);
   s.mode = 'friend';
+  s.resignal = async () => api.connect(FRIEND_PREFIX + (conn.peer || '').replace(FRIEND_PREFIX, ''), { kind: 'frestart', sid: s.sid });
   const onData = async m => {
     try {
       if (m.t === 'offer') {
@@ -88,6 +95,7 @@ export async function addFriendById(digits) {
   const s = new Session(false);
   s.mode = 'friend';
   s._pendingFriend = digits; // при hello добавим его ключ себе в друзья
+  s.resignal = async () => api.connect(FRIEND_PREFIX + digits, { kind: 'frestart', sid: s.sid });
   (async () => {
     try {
       const sdp = await s.makeOffer();
@@ -106,7 +114,7 @@ export async function addFriendById(digits) {
 }
 
 export function connectFriend(f) {
-  if (!api) return;
+  if (!api || !api._inner) return;
   const cur = friendSess.get(f.id);
   if (cur && cur.connected) return;
   // уже идёт дозвон этому другу (исходящий addFriendById или входящий)
@@ -115,6 +123,7 @@ export function connectFriend(f) {
   const conn = api.connect(FRIEND_PREFIX + f.id, { kind: 'fhello' });
   const s = new Session(false);
   s.mode = 'friend';
+  s.resignal = async () => api.connect(FRIEND_PREFIX + f.id, { kind: 'frestart', sid: s.sid });
   (async () => {
     try {
       const sdp = await s.makeOffer();
@@ -211,7 +220,7 @@ export function renderFriends() {
     card.className = 'card friend-card';
     card.innerHTML = `
       <h3>${esc(f.nick)} <span class="hint">${esc(fmtId(f.id))}</span></h3>
-      <div class="hint">${online ? 'онлайн · ' + (sess.ping != null ? sess.ping + ' мс' : '') + ' · ' + (sess.speed >= 1024 && Date.now() - (sess.speedAt || 0) < 2000 ? fmtSize(sess.speed) + '/с' : '—') : 'офлайн'}</div>
+      <div class="hint">${sess && sess.recovering ? 'переподключение…' : online ? 'онлайн · ' + (sess.ping != null ? sess.ping + ' мс' : '') + ' · ' + (sess.speed >= 1024 && Date.now() - (sess.speedAt || 0) < 2000 ? fmtSize(sess.speed) + '/с' : '—') : 'офлайн'}</div>
       <div class="row">
         <button class="b-chat">Чат</button>
         <button class="b-file">Файл</button>
@@ -245,4 +254,23 @@ export function renderFriends() {
 bus.on('friends-changed', renderFriends);
 bus.on('friend-verified', renderFriends);
 bus.on('session-connected', s => { if (s.mode === 'friend') renderFriends(); });
-bus.on('session-closed', s => { renderFriends(); });
+// финальный разрыв — переподключаемся сразу, не дожидаясь тика присутствия
+const _retry = new Map(); // f.id -> счётчик попыток
+function retryFriend(f) {
+  const n = (_retry.get(f.id) || 0) + 1;
+  _retry.set(f.id, n);
+  const wait = Math.min(1000 * Math.pow(2, n - 1), 20000);
+  setTimeout(() => {
+    const cur = friendSess.get(f.id);
+    if (cur && cur.connected) { _retry.delete(f.id); return; }
+    if (presenceT != null) connectFriend(f);
+  }, wait);
+}
+bus.on('session-closed', s => {
+  renderFriends();
+  const f = s.peerKey && getFriend(s.peerKey);
+  if (s.mode === 'friend' && f) retryFriend(f);
+});
+bus.on('session-connected', s => { if (s.peerKey) _retry.delete(s.peerKey); renderFriends(); });
+bus.on('session-recovering', () => renderFriends());
+bus.on('session-recovered', () => renderFriends());

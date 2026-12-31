@@ -1,18 +1,17 @@
 // Сессия WebRTC: каналы ctrl/data/input/inputr/signal, perfect negotiation, статистика,
 // турбо-полосы (доп. RTCPeerConnection через signal-канал), кадры со смещением.
 import { bus, state, log, fmtSize } from './common.js';
+import { iceConfig } from './ice.js';
 
 let sessionIdc = 0;
 
-function iceServers() {
-  const s = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
-  const url = localStorage.getItem('turn-url');
-  if (url) {
-    s.push({ urls: url, username: localStorage.getItem('turn-user') || '',
-      credential: localStorage.getItem('turn-pass') || '' });
-  }
-  return s;
+function rndId(n) {
+  const a = new Uint8Array(n);
+  crypto.getRandomValues(a);
+  return btoa(String.fromCharCode(...a)).replace(/[+/=]/g, '');
 }
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const MAX_MSG = 256 * 1024;      // потолок кадра
 const HIGH_WATER = 8 * 1024 * 1024;
@@ -44,6 +43,15 @@ export class Session {
     this.onctrl = null;
     this.frameHandlers = [];      // (sess, frame{tid,off,flags,payload})
     this.closed = false;
+    // восстановление соединения
+    this.sid = rndId(9);          // id экземпляра сессии (едет в hello, маршрутизация resignal)
+    this.peerSid = null;          // sid удалённой стороны
+    this.resignal = null;         // async () => pipe — провайдер ставит (friends/room)
+    this.recovering = false;
+    this._ever = false;           // соединение хоть раз было
+    this._resigPipe = null;
+    this._usedResignal = false;   // для тестов: рестарт шёл через сигналинг
+    this._discT = null;
     // полосы
     this.lanes = [];              // [{pc,dc,drain:[]}]
     this._laneRR = 0;
@@ -53,7 +61,7 @@ export class Session {
   }
 
   _mkPc() {
-    const pc = this.pc = new RTCPeerConnection({ iceServers: iceServers() });
+    const pc = this.pc = new RTCPeerConnection(iceConfig());
 
     pc.onnegotiationneeded = async () => {
       if (!this.signalReady || pc.signalingState !== 'stable') return;
@@ -65,15 +73,38 @@ export class Session {
       finally { this.makingOffer = false; }
     };
     pc.onicecandidate = e => {
-      if (this.signalReady && e.candidate)
+      if (!e.candidate) return;
+      if (this.signalReady)
         this.ch.signal.send(JSON.stringify({ candidate: e.candidate }));
+      else if (this._resigPipe)
+        try { this._resigPipe.send({ t: 'rcand', candidate: e.candidate }); } catch {}
     };
     pc.ondatachannel = e => this._setupCh(e.channel);
     pc.ontrack = e => bus.emit('remote-track', this, e);
+    pc.oniceconnectionstatechange = () => {
+      const s = pc.iceConnectionState;
+      if (s === 'connected' || s === 'completed') this._recovered();
+      else if (s === 'disconnected') {
+        // короткие обрывы не считаем — даём 2.5 с
+        if (this._discT) clearTimeout(this._discT);
+        this._discT = setTimeout(() => {
+          const cur = this.pc && this.pc.iceConnectionState;
+          if (cur === 'disconnected' || cur === 'failed') {
+            if (this._ever) this._startRecovery('ice-' + cur);
+            else if (cur === 'failed') this.close('ice failed before connect');
+          }
+        }, 2500);
+      } else if (s === 'failed') {
+        if (this._ever) this._startRecovery('ice-failed'); else this.close('ice failed before connect');
+      }
+    };
     pc.onconnectionstatechange = () => {
       const s = pc.connectionState;
-      if (s === 'connected') this._onConnected();
-      if (s === 'failed' || s === 'closed') this.close('webrtc ' + s);
+      if (s === 'connected') { this._onConnected(); this._recovered(); }
+      else if (s === 'failed') {
+        if (this._ever) this._startRecovery('pc-failed'); else this.close('webrtc failed');
+      }
+      else if (s === 'closed') this.close('webrtc closed');
     };
   }
 
@@ -92,7 +123,7 @@ export class Session {
         c.onmessage = e => this._onSignal(JSON.parse(e.data));
         break;
       case 'ctrl':
-        c.onopen = () => this.ctrl({ t: 'hello', nick: state.nick, caps: state.caps, myId: state.myId, pub: state.myPub });
+        c.onopen = () => this.ctrl({ t: 'hello', nick: state.nick, caps: state.caps, myId: state.myId, pub: state.myPub, sid: this.sid });
         c.onmessage = e => this._onCtrl(JSON.parse(e.data));
         break;
       case 'data':
@@ -204,7 +235,7 @@ export class Session {
   }
 
   _mkLane(i) {
-    const pc = new RTCPeerConnection({ iceServers: iceServers() });
+    const pc = new RTCPeerConnection(iceConfig());
     const lane = { pc, drain: [] };
     this._lanePending[i] = lane;   // ответы/кандидаты должны попадать в ЭТОТ pc
     pc.onicecandidate = e => {
@@ -244,7 +275,7 @@ export class Session {
   async _onLaneSignal(m) {
     let lane = this._lanePending[m.lane];
     if (!lane) {
-      const pc = new RTCPeerConnection({ iceServers: iceServers() });
+      const pc = new RTCPeerConnection(iceConfig());
       lane = this._lanePending[m.lane] = { pc, drain: [] };
       pc.onicecandidate = e => {
         if (e.candidate && this.signalReady)
@@ -362,20 +393,150 @@ export class Session {
   }
 
   _onConnected() {
-    if (this.connected) return;
+    if (this.connected) { this._recovered(); return; }
     this.connected = true;
+    this._ever = true;
     this._lastSeen = Date.now();
     log('Соединение с ' + this.nick + ' установлено.');
     bus.emit('session-connected', this);
     this._hb = setInterval(() => {
       this.ctrl({ t: 'ping', ts: Date.now() });
-      if (Date.now() - this._lastSeen > 15000) this.close('timeout');
+      // таймаут приостановлен, пока идёт восстановление
+      if (!this.recovering && Date.now() - this._lastSeen > 15000) this.close('timeout');
     }, 3000);
     this._st = setInterval(() => this._stats(), 2000);
-    // турбо-полосы — создаёт только инициатор (impolite = offerer), 1 = без доп. полос
-    if (!this.polite && state.settings.lanes > 1) {
+  }
+
+  // TURN тарифицируется за трафик: при relay-пути доп. полосы не создаём/закрываем
+  _relayPath() { return /TURN/i.test(this.path || ''); }
+  _laneGate() {
+    if (this._relayPath()) {
+      for (const l of this.lanes) {
+        if (l.pc !== this.pc) { try { l.dc && l.dc.close(); } catch {} try { l.pc.close(); } catch {} }
+        l.dead = l.pc !== this.pc;
+      }
+      this.lanes = this.lanes.filter(l => l.pc === this.pc);
+      this._lanePending = {};
+      this.laneCount = 1;
+      bus.emit('lanes', this);
+      return;
+    }
+    const pending = Object.keys(this._lanePending).length;
+    if (!this.polite && !this.recovering && (state.settings.lanes || 1) > 1 &&
+        this.lanes.length + pending < state.settings.lanes && this.signalReady) {
       this.setupLanes(state.settings.lanes).catch(e => console.error('lanes', e));
     }
+  }
+
+  // ---------- восстановление ----------
+  _startRecovery(reason) {
+    if (this.closed || this.recovering || !this._ever) return;
+    this.recovering = true;
+    this._recGive = Date.now() + 60000;
+    log('Соединение с ' + this.nick + ': переподключение… (' + reason + ')', 'warn');
+    bus.emit('session-recovering', this);
+    (async () => {
+      let delay = 1000;
+      while (!this.closed && this.recovering && Date.now() < this._recGive) {
+        await sleep(delay);
+        if (this.closed || !this.recovering) return;
+        try { await this._recoverOnce(); } catch (e) { console.error('recover', e); }
+        if (this.closed || !this.recovering) return;
+        const cs = this.pc.connectionState, is = this.pc.iceConnectionState;
+        if (cs === 'connected' || is === 'connected' || is === 'completed') { this._recovered(); return; }
+        delay = Math.min(delay * 2, 15000);
+      }
+      if (!this.closed && this.recovering) this.close('recovery failed');
+    })();
+  }
+
+  _recovered() {
+    if (!this.recovering) return;
+    this.recovering = false;
+    if (this._resigPipe) { try { this._resigPipe.close(); } catch {} this._resigPipe = null; }
+    log('Соединение с ' + this.nick + ' восстановлено.');
+    bus.emit('session-recovered', this);
+  }
+
+  async _waitConn(ms) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      if (this.closed || !this.recovering) return false;
+      const cs = this.pc.connectionState, is = this.pc.iceConnectionState;
+      if (cs === 'connected' || is === 'connected' || is === 'completed') return true;
+      await sleep(250);
+    }
+    return false;
+  }
+
+  async _recoverOnce() {
+    // (a) сигнал-канал жив → restartIce, оффер уйдёт по нему (onnegotiationneeded)
+    if (this.signalReady && this.pc.signalingState === 'stable') {
+      try { this.pc.restartIce(); } catch {}
+      if (await this._waitConn(5000)) return;
+    }
+    // (b) через сервер сигналинга: impolite шлёт оффер, polite отвечает на этом же Session
+    if (!this.resignal || this.closed) return;
+    let pipe;
+    try { pipe = await this.resignal(); } catch { return; }
+    if (this.closed) { try { pipe.close(); } catch {} return; }
+    this._usedResignal = true;
+    this._attachResig(pipe);
+    try { pipe.send({ t: 'rhi', sid: this.sid }); } catch { return; }
+    if (!this.polite) this._sendRestartOffer(pipe).catch(e => console.log('[resig]', this.id, 'offer-err', e.message));
+    await this._waitConn(5000);
+  }
+
+  _attachResig(pipe) {
+    this._resigPipe = pipe;
+    const onData = async m => {
+      this._resigRx = (this._resigRx || 0) + 1;
+      this._lastResigT = m.t;
+      console.log('[resig]', this.id, m.t, 'sig:' + this.pc.signalingState, 'ice:' + this.pc.iceConnectionState);
+      try {
+        if (m.t === 'rhi') {
+          if (!this.polite) this._sendRestartOffer(pipe).catch(() => {});
+        } else if (m.t === 'roffer') {
+          if (!this._fpOk(m.sdp)) { try { pipe.send({ t: 'rfail' }); } catch {} return; }
+          // гонка с собственным restartIce-оффером: polite откатывает свой, impolite игнорит чужой
+          if (this.pc.signalingState !== 'stable') {
+            if (this.polite) await this.pc.setLocalDescription({ type: 'rollback' });
+            else return;
+          }
+          await this.pc.setRemoteDescription({ type: 'offer', sdp: m.sdp });
+          await this.pc.setLocalDescription();
+          pipe.send({ t: 'ranswer', sdp: this.pc.localDescription.sdp });
+        } else if (m.t === 'ranswer') {
+          if (!this._fpOk(m.sdp)) return;
+          if (this.pc.signalingState === 'have-local-offer')
+            await this.pc.setRemoteDescription({ type: 'answer', sdp: m.sdp });
+        } else if (m.t === 'rcand' && m.candidate) {
+          try { await this.pc.addIceCandidate(m.candidate); } catch {}
+        }
+      } catch (e) { console.error('resig', e); }
+    };
+    const onClose = () => { if (this._resigPipe === pipe) this._resigPipe = null; };
+    // pipe-разновидности: ws-relay — свойства _ondata/_onclose; PeerJS — .on('data'/'close')
+    if (pipe.on) { pipe.on('data', onData); pipe.on('close', onClose); }
+    else { pipe._ondata = onData; pipe._onclose = onClose; }
+  }
+
+  // входящий resignal: маршрутизатор (friends/room) уже нашёл эту сессию по sid
+  acceptResignal(pipe) { this._attachResig(pipe); }
+
+  async _sendRestartOffer(pipe) {
+    if (this.pc.signalingState !== 'stable') return;
+    await this.pc.setLocalDescription(await this.pc.createOffer({ iceRestart: true }));
+    pipe.send({ t: 'roffer', sdp: this.pc.localDescription.sdp });
+  }
+
+  // отпечаток DTLS в рестарте обязан совпадать с текущим remoteDescription (иначе — чужой)
+  _fpOk(sdp) {
+    const cur = this.pc.remoteDescription && this.pc.remoteDescription.sdp;
+    if (!cur || !sdp) return true;
+    const a = (sdp.match(/a=fingerprint:[^\r\n]+/i) || [])[0];
+    const b = (cur.match(/a=fingerprint:[^\r\n]+/i) || [])[0];
+    return !a || !b || a === b;
   }
 
   async _stats() {
@@ -401,6 +562,7 @@ export class Session {
         const now = Date.now();
         if (this._lastStatsT) { this.speed = (bytes - this._lastBytes) / ((now - this._lastStatsT) / 1000); this.speedAt = now; }
         this._lastBytes = bytes; this._lastStatsT = now;
+        this._laneGate();
         bus.emit('session-stats', this);
       }
     } catch {}
@@ -410,10 +572,34 @@ export class Session {
     if (this.closed) return;
     this.closed = true;
     this.connected = false;
+    this.recovering = false;
+    if (this._discT) clearTimeout(this._discT);
+    if (this._resigPipe) { try { this._resigPipe.close(); } catch {} this._resigPipe = null; }
     clearInterval(this._hb); clearInterval(this._st);
     try { Object.values(this.ch).forEach(c => c.close()); } catch {}
     try { this.lanes.forEach(l => { try { l.dc && l.dc.close(); } catch {} try { l.pc !== this.pc && l.pc.close(); } catch {} }); } catch {}
     try { this.pc.close(); } catch {}
     bus.emit('session-closed', this, reason);
+  }
+}
+
+// обновлённая ICE-конфигурация (новые TURN-креды) — применяем на лету
+bus.on('ice-updated', () => {
+  for (const s of [...state.sessions.values()]) {
+    if (s.closed) continue;
+    try { s.pc.setConfiguration(iceConfig()); } catch {}
+    for (const l of s.lanes) { if (l.pc !== s.pc) try { l.pc.setConfiguration(iceConfig()); } catch {} }
+  }
+});
+
+// подтолкнуть живые сессии: сеть сменилась / вернулись из фона.
+// signal-канал жив — обычный restartIce; нет — полное восстановление через сигналинг.
+export function nudgeSessions() {
+  for (const s of [...state.sessions.values()]) {
+    if (s.closed || !s._ever || s.recovering) continue;
+    try {
+      if (s.signalReady && s.pc.signalingState === 'stable') s.pc.restartIce();
+      else s._startRecovery('net-change');
+    } catch { s._startRecovery('net-change'); }
   }
 }
