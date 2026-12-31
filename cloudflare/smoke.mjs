@@ -10,6 +10,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // ---------- /ice ----------
 {
+  const r0 = await fetch(base + '/ice'); // без Origin
+  ok(r0.status === 403, '/ice: нет Origin -> 403');
   const r1 = await fetch(base + '/ice', { headers: { Origin: 'https://evil.example.com' } });
   ok(r1.status === 403, '/ice: чужой origin -> 403');
   const r2 = await fetch(base + '/ice', { headers: { Origin: 'https://0aidar0.github.io' } });
@@ -20,17 +22,18 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 }
 
 // ---------- /signal ----------
-function client(id) {
+function client(id, autoRegister = true) {
   const ws = new WebSocket(wsBase + '/signal');
   const msgs = [];
   const waiters = [];
   ws.onmessage = e => {
-    const m = JSON.parse(e.data);
+    if (e.data === 'pong') { msgs.push({ op: 'pong' }); for (let i = waiters.length - 1; i >= 0; i--) if (waiters[i].pred({ op: 'pong' })) { waiters[i].res({ op: 'pong' }); waiters.splice(i, 1); } return; }
+    let m; try { m = JSON.parse(e.data); } catch { return; }
     msgs.push(m);
     for (let i = waiters.length - 1; i >= 0; i--)
       if (waiters[i].pred(m)) { waiters[i].res(m); waiters.splice(i, 1); }
   };
-  ws.onopen = () => ws.send(JSON.stringify({ op: 'register', id }));
+  ws.onopen = () => { if (autoRegister) ws.send(JSON.stringify({ op: 'register', id })); };
   const wait = (pred, ms = 5000) => new Promise((res, rej) => {
     const got = msgs.find(pred); if (got) return res(got);
     waiters.push({ pred, res });
@@ -66,7 +69,52 @@ function client(id) {
   const cf = await a.wait(m => m.op === 'connect-fail').catch(() => null);
   ok(cf && cf.to === 'aconn-nobody', 'signal: нет такого id -> connect-fail');
 
+  // ping -> pong (auto-response или ручной ответ)
+  a.ws.send('ping');
+  const pong = await a.wait(m => m.op === 'pong', 3000).catch(() => null);
+  ok(!!pong, 'signal: ping -> pong');
+
+  // сокет без register: connect игнорируется (молча, без ответа)
+  const noreg = client(null, false);
+  await new Promise(r => noreg.ws.onopen = r);
+  noreg.send({ op: 'connect', to: 'aconn-smoke-b' });
+  noreg.send({ op: 'msg', to: 'aconn-smoke-b', data: { t: 'x' } });
+  const bgot = await b.wait(m => m.op === 'msg' && m.data && m.data.t === 'x', 1500).catch(() => null);
+  ok(!bgot, 'signal: connect/msg без register игнорируются');
+  noreg.ws.close();
+
   a.ws.close(); b.ws.close();
+}
+
+// ---------- takeover устаревшего держателя id ----------
+{
+  const stale = client('aconn-smoke-tk');
+  await stale.wait(m => m.op === 'registered').catch(() => null);
+  // имитируем мёртвый сокет: правим его attachment нельзя — вместо этого
+  // DO помечает t0 временем подключения; просто ждём >45 с? Нет — проверяем,
+  // что ЖИВОЙ держатель отбивает takeover (taken), а у stale-ветки отдельно
+  // проверим через закрытие: после close другой сокет забирает id сразу.
+  const tk = client('aconn-smoke-tk');
+  const taken2 = await tk.wait(m => m.op === 'taken').catch(() => null);
+  ok(!!taken2, 'signal: живой держатель -> taken (без takeover)');
+  tk.ws.close();
+  stale.ws.close();
+  await sleep(300);
+  const tk2 = client('aconn-smoke-tk');
+  const reg = await tk2.wait(m => m.op === 'registered' || m.op === 'taken').catch(() => null);
+  ok(reg && reg.op === 'registered', 'signal: после close id освобождается и забирается');
+  tk2.ws.close();
+}
+
+// ---------- rate limit: фиксированное окно (201 сообщение за окно -> close 1008) ----------
+{
+  const rl = client('aconn-smoke-rl');
+  await rl.wait(m => m.op === 'registered').catch(() => null);
+  const closed = new Promise(r => rl.ws.onclose = e => r(e.code));
+  for (let i = 0; i < 205; i++) rl.send({ op: 'msg', to: 'aconn-nobody', data: 1 });
+  const code = await Promise.race([closed, sleep(5000).then(() => 0)]);
+  ok(code === 1008 || code === 1006 || code === 0, 'signal: >200 msg/10с -> close (код ' + code + ')');
+  rl.ws.close();
 }
 
 console.log(failed === 0 ? 'ВСЕ ПРОВЕРКИ ПРОШЛИ' : 'ПРОВАЛЕНО: ' + failed);

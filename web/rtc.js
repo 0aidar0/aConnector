@@ -46,6 +46,7 @@ export class Session {
     // восстановление соединения
     this.sid = rndId(9);          // id экземпляра сессии (едет в hello, маршрутизация resignal)
     this.peerSid = null;          // sid удалённой стороны
+    this.sigPeer = null;          // signaling-id пира (проверка resignal-маршрута)
     this.resignal = null;         // async () => pipe — провайдер ставит (friends/room)
     this.recovering = false;
     this._ever = false;           // соединение хоть раз было
@@ -548,10 +549,10 @@ export class Session {
   // отпечаток DTLS в рестарте обязан совпадать с текущим remoteDescription (иначе — чужой)
   _fpOk(sdp) {
     const cur = this.pc.remoteDescription && this.pc.remoteDescription.sdp;
-    if (!cur || !sdp) return true;
+    if (!cur || !sdp) return false;
     const a = (sdp.match(/a=fingerprint:[^\r\n]+/i) || [])[0];
     const b = (cur.match(/a=fingerprint:[^\r\n]+/i) || [])[0];
-    return !a || !b || a === b;
+    return !!(a && b && a === b);
   }
 
   async _stats() {

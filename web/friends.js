@@ -41,7 +41,8 @@ function onIncoming(conn) {
   const meta = conn.meta || {};
   if (meta.kind === 'frestart') {
     // рестарт через сигналинг: маршрутизация по sid моей сессии у них
-    const sess = [...state.sessions.values()].find(s => s.peerSid === meta.sid && !s.closed);
+    const sess = [...state.sessions.values()].find(s => s.peerSid === meta.sid && !s.closed &&
+      (!s.sigPeer || s.sigPeer === conn.peer));
     if (sess) sess.acceptResignal(conn); else try { conn.close(); } catch {}
     return;
   }
@@ -63,6 +64,7 @@ function onIncoming(conn) {
 async function answerFriend(conn) {
   const s = new Session(true);
   s.mode = 'friend';
+  s.sigPeer = conn.peer || null;
   s.resignal = async () => api.connect(FRIEND_PREFIX + (conn.peer || '').replace(FRIEND_PREFIX, ''), { kind: 'frestart', sid: s.sid });
   const onData = async m => {
     try {
@@ -94,6 +96,7 @@ export async function addFriendById(digits) {
   // Инициатором WebRTC выступает тот, кто попросил в друзья.
   const s = new Session(false);
   s.mode = 'friend';
+  s.sigPeer = FRIEND_PREFIX + digits;
   s._pendingFriend = digits; // при hello добавим его ключ себе в друзья
   s.resignal = async () => api.connect(FRIEND_PREFIX + digits, { kind: 'frestart', sid: s.sid });
   (async () => {
@@ -123,6 +126,7 @@ export function connectFriend(f) {
   const conn = api.connect(FRIEND_PREFIX + f.id, { kind: 'fhello' });
   const s = new Session(false);
   s.mode = 'friend';
+  s.sigPeer = FRIEND_PREFIX + f.id;
   s.resignal = async () => api.connect(FRIEND_PREFIX + f.id, { kind: 'frestart', sid: s.sid });
   (async () => {
     try {

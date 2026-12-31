@@ -81,7 +81,14 @@ namespace aConnector.E2E
                         if (r.MessageType == WebSocketMessageType.Close) goto done;
                         ms.Write(buf, 0, r.Count);
                     } while (!r.EndOfMessage);
-                    var msg = JsonDocument.Parse(Encoding.UTF8.GetString(ms.ToArray())).RootElement;
+                    var text = Encoding.UTF8.GetString(ms.ToArray());
+                    // keep-alive клиента (как у воркера): 'ping' -> 'pong'
+                    if (text == "ping")
+                    {
+                        await ws.SendAsync(Encoding.UTF8.GetBytes("pong"), WebSocketMessageType.Text, true, CancellationToken.None);
+                        continue;
+                    }
+                    var msg = JsonDocument.Parse(text).RootElement;
                     string op = msg.GetProperty("op").GetString();
                     switch (op)
                     {

@@ -122,6 +122,8 @@ function innerRegisterWs(u, id, onLost) {
     const ws = new WebSocket(u);
     const conns = new Map();
     let dead = false, registered = false;
+    // keep-alive: воркер держит живые сокеты (hibernation auto-response ping→pong)
+    const pingIv = setInterval(() => { try { ws.send('ping'); } catch {} }, 20000);
     const api = {
       id,
       onConnection: null,
@@ -141,6 +143,7 @@ function innerRegisterWs(u, id, onLost) {
     }
     ws.onopen = () => ws.send(JSON.stringify({ op: 'register', id }));
     ws.onclose = () => {
+      clearInterval(pingIv);
       if (dead) return;
       dead = true;
       killAll();
@@ -259,7 +262,8 @@ function tryCreate() {
 function setupJoin(conn) {
   // рестарт через сигналинг: маршрутизация по sid сессии пользователя
   if ((conn.meta || {}).kind === 'rrestart') {
-    const sess = [...state.sessions.values()].find(s => s.peerSid === conn.meta.sid && !s.closed);
+    const sess = [...state.sessions.values()].find(s => s.peerSid === conn.meta.sid && !s.closed &&
+      (!s.sigPeer || s.sigPeer === conn.peer));
     if (sess) sess.acceptResignal(conn); else try { conn.close(); } catch {}
     return;
   }
@@ -302,6 +306,7 @@ async function acceptJoin(conn, nick, st) {
   const s = new Session(false);
   s.nick = nick || 'Пользователь';
   s.mode = 'room';
+  s.sigPeer = conn.peer || null;
   st.session = s;
   s.resignal = () => peer.connect(conn.peer, { kind: 'rrestart', sid: s.sid });
   const sdp = await s.makeOffer();
@@ -342,6 +347,7 @@ export function joinRoom(code, password) {
           } else if (m.t === 'offer') {
             st.session = new Session(true);
             st.session.mode = 'room';
+            st.session.sigPeer = conn.peer || null;
             st.session.resignal = () => api.connect(ROOM_PREFIX + code.toUpperCase().trim(), { kind: 'rrestart', sid: st.session.sid });
             const sdp = await st.session.makeAnswer(m.sdp);
             conn.send({ t: 'answer', sdp });
