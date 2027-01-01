@@ -1724,7 +1724,7 @@ namespace aConnector.E2E
             await trigger.EvaluateAsync(@"() => {
                 const s = [...__p2pDebug.state.sessions.values()].find(x=>x.connected);
                 window.__sid0 = s.sid;
-                window.__ufrag0 = (s.pc.remoteDescription.sdp.match(/a=ice-ufrag:(\S+)/)||[])[1];
+                window.__ufrag0 = (s.pc.localDescription.sdp.match(/a=ice-ufrag:(\S+)/)||[])[1];
                 Object.defineProperty(s,'signalReady',{get:()=>false,configurable:true});
                 s._startRecovery('test');
             }");
@@ -1737,9 +1737,12 @@ namespace aConnector.E2E
                 Console.WriteLine("RECDIAG receiver: " + diag2);
                 throw;
             }
+            // recovering гаснет раньше применённого resig-ответа (ranswer ещё в пути) —
+            // ждём фактический рестарт, иначе читаем ufrag до применения description
+            await Wait(trigger, "() => { const s=[...__p2pDebug.state.sessions.values()].find(x=>x.sid===window.__sid0); return s && s._resigApplied; }", 30000);
             var chk = await Eval(trigger, @"() => { const s=[...__p2pDebug.state.sessions.values()].find(x=>x.sid===window.__sid0);
-                if (!s || !s.pc.remoteDescription) return '{}';
-                const u=(s.pc.remoteDescription.sdp.match(/a=ice-ufrag:(\S+)/)||[])[1];
+                if (!s || !s.pc.localDescription) return '{}';
+                const u=(s.pc.localDescription.sdp.match(/a=ice-ufrag:(\S+)/)||[])[1];
                 return JSON.stringify({same:true, resig:s._usedResignal===true, ufrag:u!==window.__ufrag0}); }");
             Assert(chk.Contains("\"same\":true"), tag + ": тот же объект Session (без session-closed)");
             Assert(chk.Contains("\"resig\":true"), tag + ": рестарт прошёл через сервер сигналинга");
