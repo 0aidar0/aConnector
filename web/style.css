@@ -425,7 +425,7 @@ body:has(.drawer-back) #toasts, body:has(.modal-back) #toasts { left: 16px; righ
 }
 .drawer-head {
   display: flex; gap: 10px; align-items: center;
-  position: sticky; top: 0; z-index: 2; background: #fff;
+  position: sticky; top: -16px; z-index: 2; background: #fff;
   margin: -16px -20px 8px; padding: 16px 20px 10px;
   border-bottom: 1px solid #E6F2FB;
 }
@@ -548,7 +548,14 @@ body:has(#host-banner:not(.hidden)) #mirror-banner, body:has(#pres-banner:not(.h
 /* ---------- телефонные плитки-пульт ---------- */
 #atiles-wrap { width: 100%; }
 .atiles { display: grid; gap: 12px; }
-.atiles .tile.big { min-height: 110px; font-size: 18px; }
+.atiles .tile.big {
+  display: grid; grid-template-columns: auto 1fr; grid-template-rows: auto auto;
+  column-gap: 14px; align-items: center; text-align: left; padding: 18px;
+  min-height: 110px; font-size: 16px;
+}
+.atiles .tile.big .tile-ic { grid-row: 1 / 3; }
+.atiles .tile.big .tile-t { font-size: 18px; }
+.atiles .tile.big .tile-d { font-size: 13px; }
 .link-btn { background: none; border: none; color: var(--accent, #2f7fd0); text-decoration: underline; padding: 8px; min-height: 44px; }
 #t-full { color: #0a4f8a; }
 #t-back { position: fixed; left: 8px; bottom: 8px; z-index: 50; background: rgba(255,255,255,.85); border-radius: 8px; }

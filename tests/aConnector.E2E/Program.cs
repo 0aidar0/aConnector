@@ -1362,6 +1362,26 @@ namespace aConnector.E2E
     });
   }
 
+  // 5.6) липкий заголовок не должен перекрывать контент при нулевой прокрутке
+  // (в прокрученном состоянии контент законно проходит под ним)
+  document.querySelectorAll('body *').forEach(s => {
+    if (!visNoOp(s) || underOverlay(s) || getComputedStyle(s).position !== 'sticky') return;
+    let sc = s.parentElement;
+    while (sc && sc.scrollHeight <= sc.clientHeight + 1) sc = sc.parentElement;
+    if (sc && sc.scrollTop > 2) return;
+    const sr = s.getBoundingClientRect();
+    const hit = (e, r, t) => {
+      if (s.contains(e) || e.contains(s)) return;
+      const ox = Math.min(sr.right, r.right) - Math.max(sr.left, r.left);
+      const oy = Math.min(sr.bottom, r.bottom) - Math.max(sr.top, r.top);
+      if (ox > 2 && oy > 2) out.push({ rule: 'sticky-cover', sel: sel(s) + ' | ' + sel(e), info: t });
+    };
+    document.querySelectorAll('button, a[href], input, select, textarea, [onclick]').forEach(e => {
+      if (vis(e) && !underOverlay(e)) hit(e, e.getBoundingClientRect(), txt(e));
+    });
+    boxes.forEach(b => hit(b.e, { left: b.x1, top: b.y1, right: b.x2, bottom: b.y2 }, b.t));
+  });
+
   // 6) проверка видимости секций: vis — должны быть видны, hid — должны быть скрыты
   if (expect) {
     (expect.vis || []).forEach(q => {
@@ -1428,8 +1448,10 @@ namespace aConnector.E2E
         static async Task S11_Layout()
         {
             var layoutDir = Path.Combine(outDir, "layout");
-            if (Directory.Exists(layoutDir)) Directory.Delete(layoutDir, true);
             Directory.CreateDirectory(layoutDir);
+            // pres-remote-панели пишет сценарий presentation — не трогаем их снимки
+            foreach (var f in Directory.GetFiles(layoutDir))
+                if (!Path.GetFileName(f).StartsWith("pres-remote")) File.Delete(f);
             var errs = new List<(string view, string err)>();
             async Task View(IPage page, string view, bool touch = false)
             {
