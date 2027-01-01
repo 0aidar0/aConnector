@@ -109,11 +109,11 @@ jobs:
             echo "keystore secrets not set — APK будет подписан debug-ключом (unsigned release)"
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Android unit tests (MirrorControl)
-        working-directory: app/src-tauri/gen/android
-        run: ./gradlew :app:testUniversalDebugUnitTest --console=plain
       - name: Build release APK
         run: cargo tauri android build --apk
+      - name: Android unit tests (MirrorControl)
+        working-directory: app/src-tauri/gen/android
+        run: ./gradlew :app:testUniversalReleaseUnitTest -x rustBuildUniversalRelease --console=plain
       - name: Collect APK
         run: cp gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$GITHUB_WORKSPACE/aConnector.apk"
       - name: Verify APK signature
