@@ -1,6 +1,6 @@
-//! aConnector — Tauri 2 shell around aconn_core.
+﻿//! aConnector вЂ” Tauri 2 shell around aconn_core.
 //! Single `rpc` command; events emitted as `native-ev` {ev,data}.
-//! Windows: tray Открыть/Выход, --autostart starts hidden, close->tray when
+//! Windows: tray РћС‚РєСЂС‹С‚СЊ/Р’С‹С…РѕРґ, --autostart starts hidden, close->tray when
 //! autostart on, helper WS server (127.0.0.1:47800), Win32 clipboard watcher,
 //! SendInput injector. Android: MemoryClipboard + NullInjector, no tray/helper.
 
@@ -36,9 +36,12 @@ static STORAGE_PLUGIN: std::sync::OnceLock<tauri::plugin::PluginHandle<tauri::Wr
 #[cfg(target_os = "android")]
 static SYSTEM_PLUGIN: std::sync::OnceLock<tauri::plugin::PluginHandle<tauri::Wry>> =
     std::sync::OnceLock::new();
+#[cfg(target_os = "android")]
+static MIRROR_PLUGIN: std::sync::OnceLock<tauri::plugin::PluginHandle<tauri::Wry>> =
+    std::sync::OnceLock::new();
 
-/// Плагин «aconn-storage»: на Android регистрирует Kotlin StoragePlugin
-/// (com.aconnector.app.StoragePlugin), на остальных — пустая заглушка.
+/// РџР»Р°РіРёРЅ В«aconn-storageВ»: РЅР° Android СЂРµРіРёСЃС‚СЂРёСЂСѓРµС‚ Kotlin StoragePlugin
+/// (com.aconnector.app.StoragePlugin), РЅР° РѕСЃС‚Р°Р»СЊРЅС‹С… вЂ” РїСѓСЃС‚Р°СЏ Р·Р°РіР»СѓС€РєР°.
 fn storage_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("aconn-storage")
         .setup(|_app, api| {
@@ -54,8 +57,8 @@ fn storage_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
         .build()
 }
 
-/// Плагин «aconn-system»: на Android регистрирует Kotlin SystemPlugin
-/// (keepalive foreground service, battery optimization), на остальных — заглушка.
+/// РџР»Р°РіРёРЅ В«aconn-systemВ»: РЅР° Android СЂРµРіРёСЃС‚СЂРёСЂСѓРµС‚ Kotlin SystemPlugin
+/// (keepalive foreground service, battery optimization), РЅР° РѕСЃС‚Р°Р»СЊРЅС‹С… вЂ” Р·Р°РіР»СѓС€РєР°.
 fn system_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri::plugin::Builder::new("aconn-system")
         .setup(|_app, api| {
@@ -64,6 +67,23 @@ fn system_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
                 let handle =
                     api.register_android_plugin("com.aconnector.app", "SystemPlugin")?;
                 let _ = SYSTEM_PLUGIN.set(handle);
+            }
+            let _ = api;
+            Ok(())
+        })
+        .build()
+}
+
+/// РџР»Р°РіРёРЅ В«aconn-mirrorВ»: РЅР° Android СЂРµРіРёСЃС‚СЂРёСЂСѓРµС‚ Kotlin MirrorPlugin
+/// (Р·Р°С…РІР°С‚ СЌРєСЂР°РЅР° С‡РµСЂРµР· MediaProjection + РєРѕРјР°РЅРґС‹ ControlService).
+fn mirror_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("aconn-mirror")
+        .setup(|_app, api| {
+            #[cfg(target_os = "android")]
+            {
+                let handle =
+                    api.register_android_plugin("com.aconnector.app", "MirrorPlugin")?;
+                let _ = MIRROR_PLUGIN.set(handle);
             }
             let _ = api;
             Ok(())
@@ -91,7 +111,7 @@ impl UiHost for TauriUi {
     }
     #[cfg(not(windows))]
     fn pick_folder(&self) -> Option<String> {
-        // Android: выбор папки из списка общих каталогов (fs.drives), без диалога
+        // Android: РІС‹Р±РѕСЂ РїР°РїРєРё РёР· СЃРїРёСЃРєР° РѕР±С‰РёС… РєР°С‚Р°Р»РѕРіРѕРІ (fs.drives), Р±РµР· РґРёР°Р»РѕРіР°
         None
     }
     #[cfg(windows)]
@@ -100,21 +120,21 @@ impl UiHost for TauriUi {
     }
     #[cfg(not(windows))]
     fn arm_ask(&self) -> bool {
-        false // на телефоне управлять телефоном нельзя
+        false // РЅР° С‚РµР»РµС„РѕРЅРµ СѓРїСЂР°РІР»СЏС‚СЊ С‚РµР»РµС„РѕРЅРѕРј РЅРµР»СЊР·СЏ
     }
     #[cfg(windows)]
     fn pres_ask(&self, nick: &str) -> bool {
         win::yes_no(
-            "aConnector — пульт презентации",
+            "aConnector вЂ” РїСѓР»СЊС‚ РїСЂРµР·РµРЅС‚Р°С†РёРё",
             &format!(
-                "{} хочет управлять презентацией: только листание слайдов и указка. Мышь и клавиатура недоступны. Разрешить?",
+                "{} С…РѕС‡РµС‚ СѓРїСЂР°РІР»СЏС‚СЊ РїСЂРµР·РµРЅС‚Р°С†РёРµР№: С‚РѕР»СЊРєРѕ Р»РёСЃС‚Р°РЅРёРµ СЃР»Р°Р№РґРѕРІ Рё СѓРєР°Р·РєР°. РњС‹С€СЊ Рё РєР»Р°РІРёР°С‚СѓСЂР° РЅРµРґРѕСЃС‚СѓРїРЅС‹. Р Р°Р·СЂРµС€РёС‚СЊ?",
                 nick
             ),
         )
     }
     #[cfg(not(windows))]
     fn pres_ask(&self, _nick: &str) -> bool {
-        false // телефон — только пульт, не хост
+        false // С‚РµР»РµС„РѕРЅ вЂ” С‚РѕР»СЊРєРѕ РїСѓР»СЊС‚, РЅРµ С…РѕСЃС‚
     }
 }
 
@@ -146,7 +166,7 @@ fn spawn_room(app: &AppHandle, url: &str, title: &str) -> Result<String, String>
     Ok(label)
 }
 
-/// Android: отдельных окон нет — открываем комнату в том же вебвью.
+/// Android: РѕС‚РґРµР»СЊРЅС‹С… РѕРєРѕРЅ РЅРµС‚ вЂ” РѕС‚РєСЂС‹РІР°РµРј РєРѕРјРЅР°С‚Сѓ РІ С‚РѕРј Р¶Рµ РІРµР±РІСЊСЋ.
 #[cfg(not(windows))]
 fn spawn_room(app: &AppHandle, url: &str, _title: &str) -> Result<String, String> {
     let w = app
@@ -161,10 +181,10 @@ fn spawn_room(app: &AppHandle, url: &str, _title: &str) -> Result<String, String
 
 #[tauri::command]
 async fn open_room(app: AppHandle, url: String, title: Option<String>) -> Result<String, String> {
-    spawn_room(&app, &url, &title.unwrap_or_else(|| "aConnector — комната".into()))
+    spawn_room(&app, &url, &title.unwrap_or_else(|| "aConnector вЂ” РєРѕРјРЅР°С‚Р°".into()))
 }
 
-// ---------- оверлей указки (Windows) ----------
+// ---------- РѕРІРµСЂР»РµР№ СѓРєР°Р·РєРё (Windows) ----------
 #[cfg(windows)]
 fn pres_overlay_open(app: &AppHandle, mon_idx: i64) {
     if app.get_webview_window("pres-pointer").is_some() {
@@ -191,7 +211,7 @@ fn pres_overlay_open(app: &AppHandle, mon_idx: i64) {
         }
     };
     let _ = w.set_ignore_cursor_events(true);
-    // монитор: из pres.monitor (если задан) иначе главный
+    // РјРѕРЅРёС‚РѕСЂ: РёР· pres.monitor (РµСЃР»Рё Р·Р°РґР°РЅ) РёРЅР°С‡Рµ РіР»Р°РІРЅС‹Р№
     if let Ok(mons) = app.available_monitors() {
         let mon = if mon_idx >= 0 && (mon_idx as usize) < mons.len() {
             Some(&mons[mon_idx as usize])
@@ -203,7 +223,7 @@ fn pres_overlay_open(app: &AppHandle, mon_idx: i64) {
             let _ = w.set_size(tauri::Size::Physical(*m.size()));
         }
     }
-    // WS_EX_NOACTIVATE|TRANSPARENT|LAYERED|TOOLWINDOW: никогда не забирать фокус
+    // WS_EX_NOACTIVATE|TRANSPARENT|LAYERED|TOOLWINDOW: РЅРёРєРѕРіРґР° РЅРµ Р·Р°Р±РёСЂР°С‚СЊ С„РѕРєСѓСЃ
     if let Ok(hwnd) = w.hwnd() {
         unsafe {
             use windows::Win32::UI::WindowsAndMessaging::*;
@@ -232,10 +252,20 @@ fn pres_overlay_close(app: &AppHandle) {
 #[tauri::command]
 async fn rpc(state: tauri::State<'_, State>, op: String, args: Value) -> Result<Value, String> {
     let core = state.core.clone();
-    // never block the UI thread — clip/pick/arm run fine off-main with our impls
+    // never block the UI thread вЂ” clip/pick/arm run fine off-main with our impls
     tauri::async_runtime::spawn_blocking(move || core.dispatch(&op, &args))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// С‚РµР»Рѕ IPC-РєР°РЅР°Р»Р° -> JSON: СЃС‚СЂРѕРєСѓ Json РїР°СЂСЃРёРј, Raw РѕС‚РґР°С‘Рј РєР°Рє base64-СЃС‚СЂРѕРєСѓ bytes
+#[cfg(target_os = "android")]
+fn ipc_body_to_json(body: &tauri::ipc::InvokeResponseBody) -> Value {
+    use tauri::ipc::InvokeResponseBody as B;
+    match body {
+        B::Json(s) => serde_json::from_str(s).unwrap_or_else(|_| json!(s)),
+        B::Raw(b) => json!(b),
+    }
 }
 
 fn emit_native(app: &AppHandle, ev: &str, data: Value) {
@@ -277,7 +307,7 @@ pub fn run() {
         _ => Err("autostart not supported on this platform".into()),
     });
 
-    // app.releases: адрес страницы релизов, вшитый при сборке (build.rs из GITHUB_REPOSITORY)
+    // app.releases: Р°РґСЂРµСЃ СЃС‚СЂР°РЅРёС†С‹ СЂРµР»РёР·РѕРІ, РІС€РёС‚С‹Р№ РїСЂРё СЃР±РѕСЂРєРµ (build.rs РёР· GITHUB_REPOSITORY)
     core.set_pre_dispatch(|op, _| match op {
         "app.releases" => Some(Ok(json!({"url": option_env!("ACONN_RELEASES_URL")}))),
         _ => None,
@@ -299,9 +329,9 @@ pub fn run() {
                 Some(store),
                 Arc::new(|origin: &str| {
                     win::yes_no(
-                        "aConnector — помощник",
+                        "aConnector вЂ” РїРѕРјРѕС‰РЅРёРє",
                         &format!(
-                            "Сайт {} хочет использовать помощника aConnector (доступ к файлам/управлению/буферу только с вашего разрешения). Разрешить?",
+                            "РЎР°Р№С‚ {} С…РѕС‡РµС‚ РёСЃРїРѕР»СЊР·РѕРІР°С‚СЊ РїРѕРјРѕС‰РЅРёРєР° aConnector (РґРѕСЃС‚СѓРї Рє С„Р°Р№Р»Р°Рј/СѓРїСЂР°РІР»РµРЅРёСЋ/Р±СѓС„РµСЂСѓ С‚РѕР»СЊРєРѕ СЃ РІР°С€РµРіРѕ СЂР°Р·СЂРµС€РµРЅРёСЏ). Р Р°Р·СЂРµС€РёС‚СЊ?",
                             origin
                         ),
                     )
@@ -328,6 +358,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(storage_plugin())
         .plugin(system_plugin())
+        .plugin(mirror_plugin())
         .manage(State { core: core2 })
         .invoke_handler(tauri::generate_handler![rpc, open_room])
         .setup(move |app| {
@@ -346,8 +377,54 @@ pub fn run() {
             #[cfg(target_os = "android")]
             if let Some(h) = SYSTEM_PLUGIN.get() {
                 let h = h.clone();
+                let hh = handle.clone();
                 app.state::<State>().core.set_android_system_fn(move |cmd, args| {
-                    h.run_mobile_plugin::<serde_json::Value>(cmd, args.clone())
+                    // volkeysSet РїРѕР»СѓС‡Р°РµС‚ Channel: Kotlin С€Р»С‘С‚ РЅР°Р¶Р°С‚РёСЏ РєРЅРѕРїРѕРє
+                    // РіСЂРѕРјРєРѕСЃС‚Рё РІ JS РєР°Рє native-ev 'android-key'
+                    let a = if cmd == "volkeysSet" {
+                        let h2 = hh.clone();
+                        let ch = tauri::ipc::Channel::<serde_json::Value>::new(
+                            move |body: tauri::ipc::InvokeResponseBody| {
+                                emit_native(&h2, "android-key", ipc_body_to_json(&body));
+                                Ok(())
+                            },
+                        );
+                        let mut a = args.clone();
+                        if let serde_json::Value::Object(m) = &mut a {
+                            m.insert("channel".into(), serde_json::to_value(ch).unwrap());
+                        }
+                        a
+                    } else {
+                        args.clone()
+                    };
+                    h.run_mobile_plugin::<serde_json::Value>(cmd, a)
+                        .map_err(|e| e.to_string())
+                });
+            }
+
+            #[cfg(target_os = "android")]
+            if let Some(h) = MIRROR_PLUGIN.get() {
+                let h = h.clone();
+                let hh = handle.clone();
+                app.state::<State>().core.set_android_mirror_fn(move |cmd, args| {
+                    // mirrorStart РїРѕР»СѓС‡Р°РµС‚ Channel РєР°РґСЂРѕРІ -> native-ev 'mirror'
+                    let a = if cmd == "mirrorStart" {
+                        let h2 = hh.clone();
+                        let ch = tauri::ipc::Channel::<serde_json::Value>::new(
+                            move |body: tauri::ipc::InvokeResponseBody| {
+                                emit_native(&h2, "mirror", ipc_body_to_json(&body));
+                                Ok(())
+                            },
+                        );
+                        let mut a = args.clone();
+                        if let serde_json::Value::Object(m) = &mut a {
+                            m.insert("channel".into(), serde_json::to_value(ch).unwrap());
+                        }
+                        a
+                    } else {
+                        args.clone()
+                    };
+                    h.run_mobile_plugin::<serde_json::Value>(cmd, a)
                         .map_err(|e| e.to_string())
                 });
             }
@@ -360,8 +437,8 @@ pub fn run() {
                 });
             }
 
-            // оверлей указки: открыть/закрыть по pres-armed/disarmed,
-            // кадры указки — напрямую в окно pres-pointer
+            // РѕРІРµСЂР»РµР№ СѓРєР°Р·РєРё: РѕС‚РєСЂС‹С‚СЊ/Р·Р°РєСЂС‹С‚СЊ РїРѕ pres-armed/disarmed,
+            // РєР°РґСЂС‹ СѓРєР°Р·РєРё вЂ” РЅР°РїСЂСЏРјСѓСЋ РІ РѕРєРЅРѕ pres-pointer
             #[cfg(windows)]
             {
                 let h = handle.clone();
@@ -378,8 +455,8 @@ pub fn run() {
                             let _ = h.run_on_main_thread(move || pres_overlay_close(&h2));
                         }
                         "pres-monitor" => {
-                            // смена монитора: пересоздать оверлей на новом
-                            // (только если оверлей уже открыт — armed)
+                            // СЃРјРµРЅР° РјРѕРЅРёС‚РѕСЂР°: РїРµСЂРµСЃРѕР·РґР°С‚СЊ РѕРІРµСЂР»РµР№ РЅР° РЅРѕРІРѕРј
+                            // (С‚РѕР»СЊРєРѕ РµСЃР»Рё РѕРІРµСЂР»РµР№ СѓР¶Рµ РѕС‚РєСЂС‹С‚ вЂ” armed)
                             if h.get_webview_window("pres-pointer").is_some() {
                                 let h2 = h.clone();
                                 let mon = core.pres.monitor();
@@ -418,9 +495,9 @@ pub fn run() {
                     inj.start_hotkey_poll(stop);
                 }
 
-                // tray: Открыть / Выход
-                let open = MenuItem::with_id(app, "open", "Открыть", true, None::<&str>)?;
-                let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+                // tray: РћС‚РєСЂС‹С‚СЊ / Р’С‹С…РѕРґ
+                let open = MenuItem::with_id(app, "open", "РћС‚РєСЂС‹С‚СЊ", true, None::<&str>)?;
+                let quit = MenuItem::with_id(app, "quit", "Р’С‹С…РѕРґ", true, None::<&str>)?;
                 let menu = Menu::with_items(app, &[&open, &quit])?;
                 let icon = app
                     .default_window_icon()
@@ -456,7 +533,7 @@ pub fn run() {
                         std::thread::sleep(std::time::Duration::from_secs(3));
                         let h2 = h.clone();
                         let _ = h.run_on_main_thread(move || {
-                            match spawn_room(&h2, "room.html?mode=admin", "aConnector — комната TEST") {
+                            match spawn_room(&h2, "room.html?mode=admin", "aConnector вЂ” РєРѕРјРЅР°С‚Р° TEST") {
                                 Ok(l) => applog::log(&format!("room-test ok: {}", l)),
                                 Err(e) => applog::log(&format!("room-test fail: {}", e)),
                             }
@@ -464,8 +541,8 @@ pub fn run() {
                     });
                 }
 
-                // --pres-smoke: тестовый крючок. Без диалога армит пульт,
-                // шлёт next + кадры указки; баннер/оверлей работают по событиям.
+                // --pres-smoke: С‚РµСЃС‚РѕРІС‹Р№ РєСЂСЋС‡РѕРє. Р‘РµР· РґРёР°Р»РѕРіР° Р°СЂРјРёС‚ РїСѓР»СЊС‚,
+                // С€Р»С‘С‚ next + РєР°РґСЂС‹ СѓРєР°Р·РєРё; Р±Р°РЅРЅРµСЂ/РѕРІРµСЂР»РµР№ СЂР°Р±РѕС‚Р°СЋС‚ РїРѕ СЃРѕР±С‹С‚РёСЏРј.
                 if std::env::args().any(|a| a == "--pres-smoke") {
                     let core = app.state::<State>().core.clone();
                     std::thread::spawn(move || {
@@ -525,3 +602,4 @@ fn autostart_query_enabled() -> bool {
         Err(_) => false,
     }
 }
+

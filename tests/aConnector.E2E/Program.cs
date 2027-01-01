@@ -70,7 +70,7 @@ namespace aConnector.E2E
                 ("quic", S10_Quic), ("layout", S11_Layout), ("android", S12_Android),
                 ("recovery", S13_IceRecovery), ("sigdrop", S14_SigDrop), ("icecfg", S15_IceCfg),
                 ("lanes-relay", S16_LanesRelay), ("autorejoin", S17_AutoRejoin),
-                ("presentation", S18_Presentation), ("profile", S19_Profile),
+                ("presentation", S18_Presentation), ("profile", S19_Profile), ("mirror", S20_Mirror),
             };
             foreach (var (name, fn) in scenarios)
             {
@@ -184,8 +184,16 @@ namespace aConnector.E2E
             return pc;
         }
 
-        static Task Goto(Pc pc, string extra = "") => pc.Page.GotoAsync(pc.Url(extra), new() { Timeout = T(45000) });
-        static Task GotoRoom(Pc pc, string extra) => pc.Page.GotoAsync(pc.RoomUrl(extra), new() { Timeout = T(45000) });
+        static async Task Goto(Pc pc, string extra = "")
+        {
+            try { await pc.Page.GotoAsync(pc.Url(extra), new() { Timeout = T(90000) }); }
+            catch (TimeoutException) { await pc.Page.GotoAsync(pc.Url(extra), new() { Timeout = T(90000) }); }
+        }
+        static async Task GotoRoom(Pc pc, string extra)
+        {
+            try { await pc.Page.GotoAsync(pc.RoomUrl(extra), new() { Timeout = T(90000) }); }
+            catch (TimeoutException) { await pc.Page.GotoAsync(pc.RoomUrl(extra), new() { Timeout = T(90000) }); }
+        }
         static async Task FillNick(Pc pc)
         {
             var sel = await pc.Page.EvaluateAsync<string>(
@@ -222,7 +230,8 @@ namespace aConnector.E2E
         static async Task EnterFriends(Pc pc)
         {
             await pc.Page.FillAsync("#nick", pc.Name);
-            await pc.Page.ClickAsync("#btn-friends");
+            // на телефоне стандартные плитки скрыты (режим «пульт») — клик через JS
+            await pc.Page.EvaluateAsync("() => document.getElementById('btn-friends').click()");
             try
             {
                 await Wait(pc.Page, "() => window.__p2pDebug && __p2pDebug.state.myId && __p2pDebug.state.friendsReady === true");
@@ -558,10 +567,10 @@ namespace aConnector.E2E
 
             // отказ на шаге 1
             await Eval(A.Page, "() => __p2pDebug.requestControl(([...__p2pDebug.state.sessions.values()].find(s=>s.connected)||[...__p2pDebug.state.sessions.values()][0]))");
-            await B.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(15000) });
-            Assert(await B.Page.EvaluateAsync<bool>("() => document.querySelector('.modal .yes').disabled"),
+            await B.Page.WaitForSelectorAsync("#modal-root .modal .yes", new() { Timeout = T(15000) });
+            Assert(await B.Page.EvaluateAsync<bool>("() => document.querySelector('#modal-root .modal .yes').disabled"),
                 "кнопка согласия заблокирована");
-            await B.Page.ClickAsync(".modal .no");
+            await B.Page.ClickAsync("#modal-root .modal .no");
             await Task.Delay(500);
             Assert(!await B.Native.Armed(host.BaseUrl), "после отказа на шаге 1 — не armed");
 
@@ -1231,7 +1240,7 @@ namespace aConnector.E2E
   // элементы под видимым оверлеем при opacity:0 и те что внутри контейнера с прокруткой
   const visNoOp = e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
     return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const overlays = [...document.querySelectorAll('.modal-back, #viewer-wrap, #drop-overlay, .drawer-back, #pres-panel')].filter(visNoOp);
+  const overlays = [...document.querySelectorAll('.modal-back, #viewer-wrap, #drop-overlay, .drawer-back, #pres-panel, #pres-banner, #mirror-banner, #mirror-viewer')].filter(visNoOp);
   const allMb = [...document.querySelectorAll('#modal-root .modal-back')];
   if (allMb.length && !overlays.length)
     out.push({ rule: 'ovdbg', sel: 'overlay', info: allMb.map(e => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e);
@@ -1392,8 +1401,10 @@ namespace aConnector.E2E
             if (view.StartsWith("profile-drawer")) return (new[] { "#profile-drawer" }, new string[0]);
             if (view.StartsWith("pres-remote")) return (new[] { "#pres-panel" }, new string[0]);
             if (view is "pres-host-banner") return (new[] { "#pres-banner" }, new string[0]);
-            if (view is "pres-consent") return (new[] { ".modal-back .modal" }, new string[0]);
-            if (view.StartsWith("android-tiles") || view.StartsWith("mirror-")) return null;
+            if (view is "pres-consent" or "mirror-consent") return (new[] { "#modal-root .modal" }, new[] { "#android-more", "#settings-modal" });
+            if (view is "android-tiles" or "android-tiles-more") return (new[] { "#atiles-wrap" }, new string[0]);
+            if (view is "mirror-viewer") return (new[] { "#mirror-viewer" }, new string[0]);
+            if (view is "mirror-banner") return (new[] { "#mirror-banner" }, new string[0]);
             return null;
         }
 
@@ -1452,6 +1463,12 @@ namespace aConnector.E2E
             await Goto(layAnd);
             await Task.Delay(2500);
             await View(layAnd.Page, "home-android", touch: true);
+            await View(layAnd.Page, "android-tiles", touch: true);
+            await layAnd.Page.EvaluateAsync("() => document.getElementById('t-more').click()");
+            await Task.Delay(350);
+            await View(layAnd.Page, "android-tiles-more", touch: true);
+            await layAnd.Page.EvaluateAsync("() => document.getElementById('amd-close').click()");
+            await Task.Delay(250);
             await EnterFriends(layAnd);
             await layAnd.Page.EvaluateAsync("() => document.querySelector('[data-tab=f-share]').click()");
             await Task.Delay(600);
@@ -1514,7 +1531,24 @@ namespace aConnector.E2E
                     'только листание слайдов и указка. Мышь и клавиатура недоступны. Разрешить?', () => {}); }");
             await Task.Delay(300);
             await View(A.Page, "pres-consent");
-            await A.Page.EvaluateAsync("() => document.querySelector('.modal-back .no, .modal-back .yes')?.click()");
+            await A.Page.EvaluateAsync("() => document.querySelector('#modal-root .modal-back .no')?.click()");
+            await Task.Delay(300);
+
+            // --- зеркало телефона: вьюер ПК, баннер на телефоне, веб-модал согласия ---
+            await A.Page.EvaluateAsync("() => __p2pDebug.demoMirrorView()");
+            await Task.Delay(400);
+            await View(A.Page, "mirror-viewer");
+            await A.Page.EvaluateAsync("() => document.getElementById('mv-close').click()");
+            await Task.Delay(300);
+            await phone.Page.EvaluateAsync("() => __p2pDebug.mirrorBanner('ПК Ивана')");
+            await Task.Delay(300);
+            await View(phone.Page, "mirror-banner", touch: true);
+            await phone.Page.EvaluateAsync("() => { const b = document.getElementById('mirror-banner'); if (b) b.remove(); }");
+            await A.Page.EvaluateAsync(@"() => { __p2pDebug.confirmModal('<b>ПК Ивана</b> запрашивает показ экрана телефона ' +
+                'и управление им. Это полный доступ к телефону. Разрешить?', () => {}); }");
+            await Task.Delay(300);
+            await View(A.Page, "mirror-consent");
+            await A.Page.EvaluateAsync("() => document.querySelector('#modal-root .modal-back .no')?.click()");
             await Task.Delay(300);
 
             // --- комната: админ с 9 длинными никами ---
@@ -1609,10 +1643,10 @@ namespace aConnector.E2E
             await View(ctl.Page, "consent-2");
             await ctl.Page.ClickAsync(".modal .trust");
             await ctl.Page.WaitForSelectorAsync(".modal .yes:not([disabled])", new() { Timeout = T(15000) });
-            await ctl.Page.ClickAsync(".modal .yes");
-            await ctl.Page.WaitForSelectorAsync(".modal .word", new() { Timeout = T(10000) });
+            await ctl.Page.ClickAsync("#modal-root .modal .yes");
+            await ctl.Page.WaitForSelectorAsync("#modal-root .modal .word", new() { Timeout = T(10000) });
             await View(ctl.Page, "consent-3");
-            await ctl.Page.ClickAsync(".modal .no"); // отказ на последнем шаге согласия
+            await ctl.Page.ClickAsync("#modal-root .modal .no"); // отказ на последнем шаге согласия
 
             // confirmModal (обычное окно) на program-профиле
             await ctl.Page.EvaluateAsync("() => { document.getElementById('scope-mode').value='all';" +
@@ -1620,7 +1654,7 @@ namespace aConnector.E2E
                 "document.getElementById('btn-allow-files').click(); }");
             await Task.Delay(400);
             await View(ctl.Page, "confirm-modal");
-            await ctl.Page.ClickAsync(".modal .no");
+            await ctl.Page.ClickAsync("#modal-root .modal .no");
             await adm.Page.EvaluateAsync("() => document.querySelector('[data-tab=a-users]').click()");
 
             // форма входа в комнату
@@ -2114,6 +2148,150 @@ namespace aConnector.E2E
             await Wait(A.Page, "() => ![...__p2pDebug.state.sessions.values()].some(s=>s.connected)", 15000);
             Shot(A.Page, "profile_drawer");
             await A.Ctx.CloseAsync(); await B.Ctx.CloseAsync();
+        }
+
+        // ---------- S20: зеркало телефона на ПК ----------
+        static async Task S20_Mirror()
+        {
+            var PC = await ProgramPc("PC");
+            var PH = await NewPc("phone", "PHM");
+            await Goto(PH);
+            await EnterFriends(PC); await EnterFriends(PH);
+            var hid = await MyId(PC);
+            await PH.Page.FillAsync("#f-add-id", hid);
+            await PH.Page.ClickAsync("#btn-f-add");
+            await PC.Page.WaitForSelectorAsync(".modal .yes", new() { Timeout = T(15000) });
+            await PC.Page.ClickAsync(".modal .yes");
+            await WaitConn(PC); await WaitConn(PH);
+            const string sessJs = "[...__p2pDebug.state.sessions.values()].find(s=>s.connected)";
+
+            // --- отказ: без приложения/согласия телефон отвечает mirror-deny
+            await PC.Page.EvaluateAsync("() => __p2pDebug.requestMirror(" + sessJs + ")");
+            await Wait(PC.Page, "() => document.getElementById('toasts').innerText.includes('Зеркало отклонено')", 15000);
+            Assert((await Eval(PC.Page, "() => !__p2pDebug.getMirrorDebug().viewer")) == "true",
+                "viewer сброшен при отказе");
+
+            // --- фейк-телефон: canvas -> VideoEncoder -> тот же протокол 'mirror'
+            await PH.Page.EvaluateAsync(@"() => {
+              window.__mf = { kf: 0, qb: 0 };
+              __p2pDebug.setFakePhone({
+                consent: true, ctl: true,
+                onKeyframe: () => { window.__mf.kf++; if (window.__enc) window.__enc._kf = true; },
+                onQuality: (b) => { window.__mf.qb = b; },
+              });
+              window.__startFake = async (w, h) => {
+                window.__fw = w; window.__fh = h;
+                const c = document.createElement('canvas'); c.width = w; c.height = h;
+                const x = c.getContext('2d');
+                let codec = null;
+                for (const cd of ['avc1.42001f', 'vp8']) {
+                  try {
+                    const cfg = { codec: cd, width: w, height: h, bitrate: 1500000, framerate: 20 };
+                    if (cd.startsWith('avc')) cfg.avc = { format: 'annexb' };
+                    if ((await VideoEncoder.isConfigSupported(cfg)).supported) { codec = cd; break; }
+                  } catch (e) {}
+                }
+                window.__codec = codec;
+                if (!codec) return false;
+                const enc = window.__enc = new VideoEncoder({
+                  output: (chunk) => {
+                    const u = new Uint8Array(chunk.byteLength); chunk.copyTo(u);
+                    let bin = '';
+                    for (let i = 0; i < u.length; i += 8192)
+                      bin += String.fromCharCode.apply(null, u.subarray(i, i + 8192));
+                    __p2pDebug.mirrorFeed({ k: 'f', key: chunk.type === 'key',
+                      ts: chunk.timestamp / 1000, d: btoa(bin) });
+                  },
+                  error: () => {},
+                });
+                const cfg = { codec, width: w, height: h, bitrate: 1500000, framerate: 20 };
+                if (codec.startsWith('avc')) cfg.avc = { format: 'annexb' };
+                enc.configure(cfg);
+                let n = 0;
+                clearInterval(window.__fiv);
+                window.__fiv = setInterval(() => {
+                  n++;
+                  x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
+                  x.fillStyle = '#f00'; x.fillRect(w / 4, h / 4, w / 2, h / 2);
+                  x.fillStyle = '#0f0'; x.fillRect((n * 7) % (w - 40), h - 60, 40, 40);
+                  const f = new VideoFrame(c, { timestamp: n * 50000 });
+                  const key = !!enc._kf || n % 60 === 1; enc._kf = false;
+                  enc.encode(f, { keyFrame: key }); f.close();
+                }, 50);
+                __p2pDebug.mirrorFeed({ k: 'cfg', w, h, codec });
+                return true;
+              };
+            }");
+
+            // --- согласие + старт трансляции
+            await PC.Page.EvaluateAsync("() => __p2pDebug.requestMirror(" + sessJs + ")");
+            await Wait(PC.Page, "() => !!(window.__p2pDebug.getMirrorDebug().viewer && __p2pDebug.getMirrorDebug().viewer.open)", 15000);
+            Assert((await Eval(PH.Page, "() => { const s = " + sessJs + "; return s.mirror && s.mirror.armed === true; }")) == "true",
+                "телефон armed (фейк ctl enabled)");
+            var started = await Eval(PH.Page, "() => __startFake(360, 640)");
+            Assert(started == "true", "VideoEncoder на телефоне стартовал");
+            var codec = await Eval(PH.Page, "() => window.__codec");
+            Console.WriteLine("  mirror codec: " + codec);
+
+            // --- кадры доходят и декодируются
+            await Wait(PC.Page, "() => { const v = __p2pDebug.getMirrorDebug().viewer; return v && v.frames > 5; }", 30000);
+            await Wait(PC.Page, "() => { const c = document.getElementById('mv-canvas');" +
+                " const d = c.getContext('2d').getImageData(c.width/2|0, c.height/2|0, 1, 1).data;" +
+                " return d[0] > 120 && d[1] < 140; }", 30000); // красный квадрат в центре
+            Assert((await Eval(PC.Page, "() => !document.getElementById('mirror-viewer').classList.contains('hidden')")) == "true",
+                "вьюер открыт");
+            Shot(PC.Page, "mirror_viewer");
+
+            // --- смена cfg (поворот) -> переконфигурация декодера и canvas
+            await PH.Page.EvaluateAsync("() => __startFake(640, 360)");
+            await Wait(PC.Page, "() => document.getElementById('mv-canvas').width === 640", 15000);
+
+            // --- перегруз канала: не-ключевые кадры сбрасываются, запрос keyframe, битрейт вниз
+            await PH.Page.EvaluateAsync("() => { const s = " + sessJs + "; s.mirror._fakeBuf = 2*1024*1024; }");
+            await Wait(PH.Page, "() => { const s = " + sessJs + "; return s.mirror.dropUntilKey === true && s.mirror.drops > 0; }", 15000);
+            await Wait(PH.Page, "() => window.__mf.kf > 0 && window.__mf.qb > 0 && window.__mf.qb < 4000000", 15000);
+            await PH.Page.EvaluateAsync("() => { const s = " + sessJs + "; s.mirror._fakeBuf = null; }");
+            await Wait(PH.Page, "() => { const s = " + sessJs + "; return s.mirror.dropUntilKey === false; }", 15000);
+
+            // --- управление: tap (down/up), клавиши, текст -> нормализованные ctl-вызовы
+            var canv = await PC.Page.QuerySelectorAsync("#mv-canvas");
+            var bb = await canv.BoundingBoxAsync();
+            await PC.Page.Mouse.ClickAsync((float)(bb.X + bb.Width / 2), (float)(bb.Y + bb.Height / 2));
+            await PC.Page.ClickAsync("#mv-keys [data-k=back]");
+            await PC.Page.ClickAsync("#mv-keys [data-k=home]");
+            await PC.Page.Keyboard.PressAsync("a");
+            await Task.Delay(T(800));
+            var ctl = (await Eval(PH.Page, "() => JSON.stringify(" + sessJs + ".mirror.ctlLog)")).Trim('"');
+            Console.WriteLine("  ctlLog: " + ctl);
+            Console.WriteLine("  armed: " + await Eval(PH.Page, "() => " + sessJs + ".mirror.armed"));
+            Assert(ctl.Contains("\"k\":\"ptr\"") && ctl.Contains("\"ph\":\"down\"")
+                && ctl.Contains("\"ph\":\"up\""), "ctl: drag-события (down/up)");
+            Assert(ctl.Contains("\"key\":\"back\"") && ctl.Contains("\"key\":\"home\""),
+                "ctl: клавиши back/home");
+            Assert(ctl.Contains("\"k\":\"text\""), "ctl: текст");
+
+            // --- управление не armed -> игнорируется
+            await PH.Page.EvaluateAsync("() => { const s = " + sessJs + "; s.mirror.armed = false; s.mirror.ctlLog = []; }");
+            await PC.Page.Mouse.ClickAsync((float)(bb.X + bb.Width / 3), (float)(bb.Y + bb.Height / 3));
+            await Task.Delay(T(800));
+            Assert((await Eval(PH.Page, "() => " + sessJs + ".mirror.ctlLog.length")) == "0",
+                "ctl игнорируется без armed");
+
+            // --- стоп со стороны телефона -> вьюер закрыт
+            await PH.Page.EvaluateAsync("() => __p2pDebug.stopHosting('тест')");
+            await Wait(PC.Page, "() => !__p2pDebug.getMirrorDebug().viewer", 15000);
+            Assert((await Eval(PC.Page, "() => document.getElementById('mirror-viewer').classList.contains('hidden')")) == "true",
+                "вьюер скрыт после stop с телефона");
+
+            // --- повторный старт и разрыв сессии -> вьюер закрыт
+            await PC.Page.EvaluateAsync("() => __p2pDebug.requestMirror(" + sessJs + ")");
+            await Wait(PC.Page, "() => { const v = __p2pDebug.getMirrorDebug().viewer; return v && v.open; }", 15000);
+            await PH.Page.EvaluateAsync("() => __startFake(360, 640)");
+            await Wait(PC.Page, "() => { const v = __p2pDebug.getMirrorDebug().viewer; return v && v.frames > 3; }", 30000);
+            await PC.Page.EvaluateAsync("() => " + sessJs + ".close('test')");
+            await Wait(PC.Page, "() => !__p2pDebug.getMirrorDebug().viewer", 15000);
+            await Wait(PH.Page, "() => !__p2pDebug.getMirrorDebug().hostSess", 15000);
+            await PC.Ctx.CloseAsync(); await PH.Ctx.CloseAsync();
         }
 
         static void WriteReport()

@@ -14,6 +14,7 @@ import { ensureId } from './identity.js';
 import { initChat, openChatFor, renderConvs } from './chat.js';
 import { initPres, requestPres, hostStop, stopRemote, remoteActive, hosting } from './pres.js';
 import { initProfile, refreshAvatarBtns, openDrawer } from './profile.js';
+import { initMirror, requestMirror, stopHosting, mirrorFeed, setFakePhone, getMirrorDebug, showMirrorBanner, demoMirrorView } from './mirror.js';
 import { avatarEl, validateAv } from './avatar.js';
 import { tryQuic, onQuicHello, authorizeAll, authorizeSess, closeQuic } from './quic.js';
 
@@ -34,8 +35,8 @@ function computeCaps() {
   if (nativeAvailable()) {
     if (state.platform === 'android')
       // телефон: файлы через Android-области, экран/управление недоступны,
-      // буфер — только пока приложение на переднем плане
-      return { files: 'none', screen: false, control: false, clip: 'native', quic: true, device: 'phone' };
+      // буфер — только пока приложение на переднем плане; умеет показ своего экрана
+      return { files: 'none', screen: false, control: false, clip: 'native', quic: true, device: 'phone', mirror: true };
     return { files: 'none', screen: true, control: true, clip: 'native', quic: true, device: dev };
   }
   if (dev === 'phone') return { files: 'none', screen: false, control: false, clip: 'manual', device: dev };
@@ -354,6 +355,7 @@ if (el('scope-mode')) {
 
 // ---------- Android-специфичный UI ----------
 function applyPlatformUi() {
+  applyAndroidHome();
   if (state.platform !== 'android' || !el('scope-mode')) return;
   el('scope-mode').innerHTML =
     '<option value="all">Вся память</option><option value="drive">Папка</option>';
@@ -388,6 +390,68 @@ window.addEventListener('online', () => nudgeSessions());
 if (navigator.connection && navigator.connection.addEventListener)
   navigator.connection.addEventListener('change', () => nudgeSessions());
 bus.on('platform', applyPlatformUi);
+
+// ---------- телефон как пульт: домашние плитки ----------
+let tilesFull = false;
+function applyAndroidHome() {
+  const w = el('atiles-wrap');
+  if (!w || PAGE !== 'home') return;
+  const isPhone = state.device === 'phone';
+  const isApp = isPhone && state.platform === 'android' && nativeAvailable();
+  w.classList.toggle('hidden', !isPhone || tilesFull);
+  const std = document.querySelector('#start-screen .tiles');
+  if (std) std.classList.toggle('hidden', isPhone && !tilesFull);
+  el('t-mirror').classList.toggle('hidden', !isApp);
+  let back = el('t-back');
+  if (isPhone && tilesFull && !back) {
+    back = document.createElement('button');
+    back.id = 't-back';
+    back.className = 'link-btn';
+    back.textContent = '◀ Пульт';
+    back.onclick = () => { tilesFull = false; applyAndroidHome(); };
+    w.parentElement && w.parentElement.appendChild(back);
+  }
+  if (back) back.classList.toggle('hidden', !(isPhone && tilesFull));
+}
+
+function pickSession(cb) {
+  const list = [...state.sessions.values()].filter(s => s.connected);
+  if (!list.length) { toast('Сначала подключитесь к ПК (Ещё → Друзья)', 'warn'); return; }
+  if (list.length === 1) return cb(list[0]);
+  confirmModal(
+    'К какому устройству?<br>' +
+    list.map((s, i) => `<button class="pick-s" data-i="${i}" style="display:block;margin:6px 0">${esc(s.nick)}</button>`).join(''),
+    () => {});
+  document.querySelectorAll('.modal-back .pick-s').forEach(b => b.onclick = () => {
+    const s = list[+b.dataset.i];
+    const back = b.closest('.modal-back'); if (back) back.remove();
+    cb(s);
+  });
+}
+
+function wireAndroidTiles() {
+  if (!el('atiles-wrap')) return;
+  el('t-pres').onclick = () => { nickFrom('nick'); pickSession(requestPres); };
+  el('t-ctl').onclick = () => { nickFrom('nick'); pickSession(s => { requestView(s); requestControl(s); }); };
+  el('t-mirror').onclick = () => {
+    nickFrom('nick');
+    pickSession(s => { s.ctrl({ t: 'mirror-offer' }); toast('Запрос показа отправлен на ' + s.nick); });
+  };
+  el('t-more').onclick = () => el('android-more').classList.remove('hidden');
+  el('t-full').onclick = () => { tilesFull = true; applyAndroidHome(); };
+  el('amd-close').onclick = () => el('android-more').classList.add('hidden');
+  document.querySelectorAll('#android-more .amore-it').forEach(b => b.onclick = () => {
+    el('android-more').classList.add('hidden');
+    nickFrom('nick');
+    const go = b.dataset.go;
+    if (go === 'settings') { openSettings(); return; }
+    if (go === 'rooms') { tilesFull = true; applyAndroidHome(); return; }
+    state.role = 'friend';
+    el('btn-friends').click();
+    const tab = { files: 'f-files', chat: 'f-chat', friends: 'f-friends' }[go];
+    if (tab) { const t = document.querySelector(`[data-tab=${tab}]`); if (t) t.click(); }
+  });
+}
 
 function announceCaps() {
   state.caps = Object.assign(state.caps, computeCaps(), {
@@ -428,6 +492,8 @@ async function bootHome() {
     connectHelper(true).then(ok => { if (ok) { if (el('helper-badge')) el('helper-badge').classList.remove('hidden'); refreshLite(); } });
   }
 
+  wireAndroidTiles();
+  applyAndroidHome();
   if (el('btn-friends')) el('btn-friends').onclick = () => {
     nickFrom('nick'); state.role = 'friend';
     show('pane-friends');
@@ -709,6 +775,7 @@ initClip();
 initFileman();
 initChat();
 initPres();
+initMirror();
 initProfile();
 updateShareUI();
 startParticles();
@@ -718,6 +785,8 @@ if (qs.get('debug') === '1') {
   initIce, refreshIce, iceConfig, nudgeSessions,
     openChatFor, readRemote, writeRemote, requestView, requestControl, sendMyClip,
     addFriendById, connectFriends, joinByCode, configureShare, toast, openRoom, receivedFiles,
-    requestPres, hostStop, stopRemote, remoteActive, hosting, openDrawer, confirmModal };
+    requestPres, hostStop, stopRemote, remoteActive, hosting, openDrawer, confirmModal,
+    requestMirror, stopHosting, mirrorFeed, setFakePhone, getMirrorDebug,
+    mirrorBanner: showMirrorBanner, demoMirrorView };
   log('DEBUG режим включён.');
 }

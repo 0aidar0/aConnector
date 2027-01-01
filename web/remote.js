@@ -193,7 +193,7 @@ function showHostBanner(nick) {
 }
 
 // ---------- три модала согласия ----------
-function consentFlow(nick) {
+export function consentFlow(nick) {
   return new Promise(resolve => {
     step1(nick, ok => { if (!ok) return resolve(false);
       step2(nick, ok2 => { if (!ok2) return resolve(false); step3(nick, resolve); }); });

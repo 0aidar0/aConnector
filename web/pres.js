@@ -29,7 +29,19 @@ export function initPres() {
       hostSess.ctrl(Object.assign({ t: 'pres-state' }, d));
   });
   onNative('pres-disarmed', () => hostStop('отключено'));
+  // кнопки громкости на Android листают слайды, пока панель пульта открыта
+  onNative('android-key', m => {
+    if (!remote || !remote.open) return;
+    const p = el('pres-panel');
+    if (!p || p.classList.contains('hidden')) return;
+    sendKey(m.key === 'up' ? 'prev' : 'next');
+  });
   if (el('btn-pres-stop')) el('btn-pres-stop').onclick = () => hostStop('остановлено');
+}
+
+function volkeys(on) {
+  if (state.platform === 'android' && nativeAvailable())
+    callNative('android.volkeys.set', { on }).catch(() => {});
 }
 
 function onCtrl(sess, m) {
@@ -187,7 +199,7 @@ const NOTE_FONT_KEY = 'pres-notes-font';
 
 function openPanel() {
   let p = el('pres-panel');
-  if (p) { p.classList.remove('hidden'); return; }
+  if (p) { p.classList.remove('hidden'); volkeys(true); return; }
   p = document.createElement('div');
   p.id = 'pres-panel';
   p.innerHTML = `
@@ -231,11 +243,12 @@ function openPanel() {
   wirePanel(p);
   renderPanel();
   lockScreen();
+  volkeys(true);
 }
 
 function wirePanel(p) {
   const q = s => p.querySelector(s);
-  q('#pres-close').onclick = () => { p.classList.add('hidden'); releaseScreen(); };
+  q('#pres-close').onclick = () => { p.classList.add('hidden'); releaseScreen(); volkeys(false); };
   q('#pres-end').onclick = () => stopRemote();
   q('#pres-next').onclick = () => sendKey('next');
   q('#pres-prev').onclick = () => sendKey('prev');
@@ -336,6 +349,7 @@ function closePanel() {
   const p = el('pres-panel');
   if (p) p.remove();
   releaseScreen();
+  volkeys(false);
   window.removeEventListener('keydown', presKeyHandler);
 }
 

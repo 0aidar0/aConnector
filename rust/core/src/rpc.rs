@@ -51,9 +51,12 @@ pub struct RpcCore {
     /// Android: вызов Kotlin-плагина хранилища (Tauri PluginHandle на устройстве;
     /// в тестах — заглушка). Аргумент — имя команды плагина.
     android_storage: Mutex<Option<Box<dyn Fn(&str) -> Result<Value, String> + Send + Sync>>>,
-    /// Android: системный плагин (keepalive foreground service, battery).
+    /// Android: системный плагин (keepalive foreground service, battery, volkeys).
     /// Аргументы — имя команды плагина и её аргументы.
     android_system:
+        Mutex<Option<Box<dyn Fn(&str, &Value) -> Result<Value, String> + Send + Sync>>>,
+    /// Android: плагин зеркала (захват экрана + управление телефоном).
+    android_mirror:
         Mutex<Option<Box<dyn Fn(&str, &Value) -> Result<Value, String> + Send + Sync>>>,
     /// Пульт презентации (stage 2).
     pub pres: Arc<crate::pres::PresCore>,
@@ -86,6 +89,7 @@ impl RpcCore {
             pre_dispatch: Mutex::new(None),
             android_storage: Mutex::new(None),
             android_system: Mutex::new(None),
+            android_mirror: Mutex::new(None),
         }
     }
 
@@ -127,6 +131,22 @@ impl RpcCore {
         f: F,
     ) {
         *self.android_system.lock().unwrap() = Some(Box::new(f));
+    }
+
+    pub fn set_android_mirror_fn<
+        F: Fn(&str, &Value) -> Result<Value, String> + Send + Sync + 'static,
+    >(
+        &self,
+        f: F,
+    ) {
+        *self.android_mirror.lock().unwrap() = Some(Box::new(f));
+    }
+
+    /// общий хелпер для android.* ops: имя op -> имя команды плагина (camelCase)
+    fn call_mirror_plugin(&self, cmd: &str, args: &Value) -> Result<Value, String> {
+        let g = self.android_mirror.lock().unwrap();
+        let f = g.as_ref().ok_or("mirror plugin unavailable")?;
+        f(cmd, args)
     }
 
     pub fn dispatch(&self, op: &str, args: &Value) -> Result<Value, String> {
@@ -267,6 +287,29 @@ impl RpcCore {
                 let r = f("batteryRequest", &json!({}))?;
                 Ok(json!({"ok": true, "result": r}))
             }
+            // кнопки громкости -> 'android-key' канал (пульт презентации на телефоне)
+            "android.volkeys.set" => {
+                let on = args["on"].as_bool().unwrap_or(false);
+                let g = self.android_system.lock().unwrap();
+                match g.as_ref() {
+                    Some(f) => {
+                        f("volkeysSet", &json!({"on": on}))?;
+                        Ok(json!({"ok": true, "on": on}))
+                    }
+                    None => Ok(json!({"ok": false, "on": false})),
+                }
+            }
+            // ---------- зеркало телефона (scrcpy-like) ----------
+            "android.mirror.start" => self.call_mirror_plugin("mirrorStart", args),
+            "android.mirror.stop" => self.call_mirror_plugin("mirrorStop", &json!({})),
+            "android.mirror.status" => self.call_mirror_plugin("mirrorStatus", &json!({})),
+            "android.mirror.key" => self.call_mirror_plugin("mirrorKey", &json!({})),
+            "android.mirror.quality" => self.call_mirror_plugin("mirrorSetQuality", args),
+            "android.ctl.status" => self.call_mirror_plugin("ctlStatus", &json!({})),
+            "android.ctl.openSettings" => self.call_mirror_plugin("ctlOpenSettings", &json!({})),
+            "android.ctl.arm" => self.call_mirror_plugin("ctlArm", args),
+            "android.ctl.disarm" => self.call_mirror_plugin("ctlArm", &json!({"on": false})),
+            "android.ctl" => self.call_mirror_plugin("ctl", args),
             // ---------- пульт презентации ----------
             "pres.arm" => {
                 let nick = args["nick"].as_str().unwrap_or("Удалённый пользователь");

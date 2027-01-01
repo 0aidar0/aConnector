@@ -79,6 +79,33 @@
       </div>
     </div>
 
+    <!-- телефон как пульт (Android-приложение и мобильный браузер) -->
+    <div id="atiles-wrap" class="hidden">
+      <div class="tiles atiles">
+        <button class="tile big" id="t-pres">
+          <svg class="tile-ic"><use href="#i-play"/></svg>
+          <span class="tile-t">Пульт презентации</span>
+          <span class="tile-d">Слайды, заметки, указка</span>
+        </button>
+        <button class="tile big" id="t-ctl">
+          <svg class="tile-ic"><use href="#i-key"/></svg>
+          <span class="tile-t">Управлять ПК</span>
+          <span class="tile-d">Экран и управление компьютером</span>
+        </button>
+        <button class="tile big" id="t-mirror">
+          <svg class="tile-ic"><use href="#i-door"/></svg>
+          <span class="tile-t">Показать телефон на ПК</span>
+          <span class="tile-d">Экран телефона на компьютере</span>
+        </button>
+        <button class="tile" id="t-more">
+          <svg class="tile-ic"><use href="#i-gear"/></svg>
+          <span class="tile-t">Ещё…</span>
+          <span class="tile-d">Друзья, комнаты, файлы, чат</span>
+        </button>
+      </div>
+      <button id="t-full" class="link-btn">Полный интерфейс</button>
+    </div>
+
     <div id="lite-banner" class="hidden">
       Урезанная версия (браузер): чат, файлы, просмотр экрана, разовый буфер.
       Для полной — <a id="lite-prog" href="#" target="_blank" rel="noopener">скачать программу</a> или
@@ -240,6 +267,19 @@
     <label><input type="checkbox" id="turn-only"> Только через TURN (проверка)</label>
     <div class="row" id="battery-row" hidden><button id="btn-battery">Не отключать в фоне</button></div>
     <div class="row"><button id="btn-save-settings">Сохранить</button><button id="btn-close-settings">Закрыть</button></div>
+  </div>
+</div>
+
+<!-- меню "Ещё" на телефоне -->
+<div id="android-more" class="modal-back hidden">
+  <div class="modal amore">
+    <h3>Ещё</h3>
+    <button class="amore-it" data-go="friends">Друзья</button>
+    <button class="amore-it" data-go="rooms">Комнаты</button>
+    <button class="amore-it" data-go="files">Файлы</button>
+    <button class="amore-it" data-go="chat">Чат</button>
+    <button class="amore-it" data-go="settings">Настройки</button>
+    <div class="row"><button id="amd-close" class="no">Закрыть</button></div>
   </div>
 </div>
 

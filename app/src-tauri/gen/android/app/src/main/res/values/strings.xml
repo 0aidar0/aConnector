@@ -1,4 +1,5 @@
 <resources>
     <string name="app_name">"aConnector"</string>
     <string name="main_activity_title">"aConnector"</string>
+    <string name="accessibility_service_desc">"Позволяет управлять телефоном с вашего ПК во время показа экрана: касания, жесты, текст и кнопки выполняются только после вашего явного согласия в приложении."</string>
 </resources>

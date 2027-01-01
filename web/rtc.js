@@ -136,6 +136,10 @@ export class Session {
       case 'inputr':
         c.onmessage = e => bus.emit('remote-input', this, JSON.parse(e.data));
         break;
+      case 'mirror':
+        c.binaryType = 'arraybuffer';
+        c.onmessage = e => bus.emit('mirror-data', this, e.data);
+        break;
     }
   }
 

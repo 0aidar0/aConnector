@@ -16,6 +16,11 @@ class KeepaliveArgs {
   var on: Boolean = false
 }
 
+class VolkeysArgs {
+  var on: Boolean = false
+  var channel: app.tauri.plugin.Channel? = null
+}
+
 @TauriPlugin
 class SystemPlugin(private val activity: Activity) : Plugin(activity) {
 
@@ -31,6 +36,14 @@ class SystemPlugin(private val activity: Activity) : Plugin(activity) {
     val ret = JSObject()
     ret.put("on", ConnectionService.running)
     invoke.resolve(ret)
+  }
+
+  @Command
+  fun volkeysSet(invoke: Invoke) {
+    val args = invoke.parseArgs(VolkeysArgs::class.java)
+    MainActivity.volKeyChannel = if (args.on) args.channel else null
+    MainActivity.volKeysOn = args.on && args.channel != null
+    invoke.resolve()
   }
 
   @Command
