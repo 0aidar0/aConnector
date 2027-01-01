@@ -113,7 +113,7 @@ jobs:
         run: cargo tauri android build --apk
       - name: Android unit tests (MirrorControl)
         working-directory: app/src-tauri/gen/android
-        run: ./gradlew :app:testUniversalReleaseUnitTest -x rustBuildUniversalRelease --console=plain
+        run: ./gradlew :app:testUniversalDebugUnitTest -x rustBuildUniversalDebug --console=plain
       - name: Collect APK
         run: cp gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$GITHUB_WORKSPACE/aConnector.apk"
       - name: Verify APK signature
